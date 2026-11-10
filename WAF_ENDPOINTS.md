@@ -38,7 +38,7 @@ matches nothing.
 - **Homepage query params**: `/` takes `mode`, `language`, `page`, `media_type`, `access` and `limit`, and the feed itself links to `/?language=…`, `/?access=…` and `/?page=…` — a homepage pattern without `(\?.*)?` blocks the service's own facet and pagination links
 - **`language` is a list**: `language=en,fr,de` (URL-encoded `en%2Cfr%2Cde`), comma-separated ISO 639-1 codes, on `/`, `/search` and `/authors/{olid}` — the WAF must not treat the commas as anything
 - **`mode` and `media_type` are lists too**: `mode=ebooks,open_access`, `media_type=ebook,audiobook` (commas URL-encoded as `%2C` in the links the feed emits), on the same three endpoints
-- **Genre authors query params**: `/genres/authors` takes `genre` (comma-separated codes such as `fantasy,sci-fi`), `language` and `limit`
+- **Genre authors query params**: `/genres/authors` takes `genre` (comma-separated codes such as `fantasy,sci-fi`), `language`, `limit` and `page`, and each page links the next with `page=`
 - **Author query params**: `/authors/{olid}` takes `page`, `limit`, `mode`, `language`, `media_type` and `access`
 - **Search query params**: `/search` query parameters contain Solr syntax (`[]`, `*`, `:`, spaces) — the WAF must not block these as injection attempts
 - **Link relation docs**: `/rel/…` serves HTML, not OPDS JSON — the page a `rel` such as `https://openlibrary.org/opds/rel/facet/availability` resolves to. GET only, no query parameters

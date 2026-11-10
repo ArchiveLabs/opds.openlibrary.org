@@ -744,15 +744,18 @@ async def opds_genre_authors(
     request: Request,
     genre: str = Query(..., description="Comma-separated genre codes, as the front page's genres name themselves (properties.code)."),
     language: Optional[str] = Query(default=None, description=_FILTER_DOCS["language"]),
-    limit: int = Query(default=GENRE_AUTHORS_LIMIT, ge=1, le=50, description="How many authors."),
+    limit: int = Query(default=GENRE_AUTHORS_LIMIT, ge=1, le=50, description="How many authors a page."),
+    page: int = Query(default=1, ge=1, description="Which page of them; the feed links the next."),
     cache: CacheBackend = Depends(get_cache),
 ):
     """The authors the readers of the given genres read, most read first and
     the genres taken in turn: what a client offers a new reader to follow.
     Each is a navigation entry to the author's page, with their portrait in
-    ``properties`` (which answers 404 for an author with no photo). The
-    front page links here by a template (``REL_GENRE_AUTHORS``)."""
-    logger.info("GET /genres/authors genre=%s language=%s limit=%s", genre, language, limit)
+    ``properties`` (which answers 404 for an author with no photo). A page
+    of ``limit`` at a time, each linking the next (``rel="next"``) while
+    there are more. The front page links the first by a template
+    (``REL_GENRE_AUTHORS``)."""
+    logger.info("GET /genres/authors genre=%s language=%s limit=%s page=%s", genre, language, limit, page)
     base = _base_url(request)
     language = canonical_language(language)
     codes = list(dict.fromkeys(c.strip() for c in genre.split(",") if c.strip()))
@@ -775,14 +778,25 @@ async def opds_genre_authors(
         return [GenreAuthor(**a) for a in data["authors"]]
 
     lists = await asyncio.gather(*(_one(c, s) for c, s in zip(codes, subjects)))
-    authors = interleave_genre_authors(list(lists), limit)
-    self_params = {"genre": ",".join(codes), **({"language": language} if language else {})}
-    if limit != GENRE_AUTHORS_LIMIT:
-        self_params["limit"] = str(limit)
+    # One more than the page asks for says whether there is a next page.
+    listed = interleave_genre_authors(list(lists), page * limit + 1)
+    authors = listed[(page - 1) * limit : page * limit]
+    has_next = len(listed) > page * limit
+
+    def _href(at_page: int) -> str:
+        params = {"genre": ",".join(codes), **({"language": language} if language else {})}
+        if limit != GENRE_AUTHORS_LIMIT:
+            params["limit"] = str(limit)
+        if at_page > 1:
+            params["page"] = str(at_page)
+        return f"{base}/genres/authors?{urlencode(params)}"
+
     catalog = Catalog(
-        metadata=Metadata(title="Authors"),
+        metadata=Metadata(title="Authors", itemsPerPage=limit, currentPage=page),
         links=[
-            Link(rel="self", href=f"{base}/genres/authors?{urlencode(self_params)}", type=OPDS_MEDIA_TYPE),
+            Link(rel="self", href=_href(page), type=OPDS_MEDIA_TYPE),
+            *([Link(rel="next", href=_href(page + 1), type=OPDS_MEDIA_TYPE)] if has_next else []),
+            *([Link(rel="previous", href=_href(page - 1), type=OPDS_MEDIA_TYPE)] if page > 1 else []),
             *_common_links(base),
         ],
         navigation=[

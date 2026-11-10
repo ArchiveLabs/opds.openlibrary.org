@@ -146,8 +146,9 @@ author, `rel="author"`, linking the author's page, with the author's
 portrait in `properties.portrait` (a link of the `portrait` relation, which
 answers 404 for an author with no photo). They are the authors of each
 genre's most-read books that can be had, ranked by the reading-log entries
-of their books there, the genres taken in turn, twelve unless `limit` says
-otherwise. What a client offers a new reader to follow.
+of their books there, the genres taken in turn, twelve a page unless
+`limit` says otherwise, each page linking the next (`rel="next"`) while
+there are more. What a client offers a new reader to follow.
 
 ## Subject schemes
 

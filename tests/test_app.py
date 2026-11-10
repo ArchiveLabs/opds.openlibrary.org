@@ -2879,6 +2879,29 @@ class TestGenreAuthors:
         assert titles[:4] == ["10", "20", "11", "21"]
         assert len(titles) == 12
 
+    def test_each_page_links_the_next_while_there_are_more(self):
+        by_genre = {"fantasy": self._authors("1", 30)}
+        first, _ = self._get("/genres/authors?genre=fantasy", by_genre)
+        links = {l["rel"]: l["href"] for l in first.json()["links"]}
+        assert links["next"].endswith("/genres/authors?genre=fantasy&page=2")
+        assert "previous" not in links
+
+        second, _ = self._get("/genres/authors?genre=fantasy&page=2", by_genre)
+        assert [n["title"] for n in second.json()["navigation"]][:2] == ["112", "113"]
+        links = {l["rel"]: l["href"] for l in second.json()["links"]}
+        assert links["self"].endswith("&page=2")
+        assert links["next"].endswith("&page=3")
+
+        last, _ = self._get("/genres/authors?genre=fantasy&page=3", by_genre)
+        assert len(last.json()["navigation"]) == 6
+        assert "next" not in {l["rel"] for l in last.json()["links"]}
+
+    def test_a_page_past_the_end_is_empty(self):
+        resp, _ = self._get("/genres/authors?genre=fantasy&page=9", {"fantasy": self._authors("1", 3)})
+        assert resp.status_code == 200
+        assert resp.json().get("navigation", []) == []
+        assert "next" not in {l["rel"] for l in resp.json()["links"]}
+
     def test_the_languages_reach_the_search_and_the_author_pages(self):
         resp, mock_fetch = self._get("/genres/authors?genre=romance&language=EN,fr", {"romance": self._authors("1", 1)})
         assert mock_fetch.call_args.kwargs["language"] == "en,fr"
