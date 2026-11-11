@@ -37,7 +37,7 @@ except ImportError:  # an older pyopds2_openlibrary: one code, passed through as
     def canonical_language(raw: Optional[str]) -> Optional[str]:
         return raw or None
 
-from pyopds2_openlibrary import lists_recordings
+from pyopds2_openlibrary import canonical_provider, lists_recordings
 
 try:
     from pyopds2_openlibrary import canonical_media_type, canonical_mode
@@ -472,6 +472,7 @@ async def opds_search(
     access: Optional[str] = Query(default=None, description="Access filter: general (default), print_disabled."),
     work: Optional[str] = Query(default=None, description="TEMPORARY: a work, OL…W, answered as GET /works/{olid} would be, until the WAF admits /works/."),
     edition: Optional[str] = Query(default=None, description="TEMPORARY, with `work`: the edition, OL…M, the work leads with."),
+    prefer_provider: Optional[str] = Query(default=None, description="A provider's name as Open Library spells it (e.g. 'standard_ebooks'): each work lists that provider's printing first, where it has one, and leads with it. Does not narrow the search; ask for the provider's books in `query` (ebook_provider:…)."),
     cache: CacheBackend = Depends(get_cache),
 ):
     if work is not None:
@@ -489,12 +490,13 @@ async def opds_search(
     language = canonical_language(language)
     mode = canonical_mode(mode)
     media_type = canonical_media_type(media_type)
+    prefer_provider = canonical_provider(prefer_provider)
     self_href = f"{base}/search?{request.url.query}" if request.url.query else f"{base}/search"
 
     key = make_key("search", {
         "base": base, "self": self_href, "query": query, "limit": limit, "page": page,
         "sort": sort, "mode": mode, "title": title, "language": language,
-        "media_type": media_type, "access": access,
+        "media_type": media_type, "access": access, "prefer_provider": prefer_provider,
     })
 
     async def _fetch_search():
@@ -511,6 +513,7 @@ async def opds_search(
             require_cover=False,
             media_type=media_type,
             access=access,
+            **({"prefer_provider": prefer_provider} if prefer_provider else {}),
         )
 
     async def _fetch_page() -> dict:

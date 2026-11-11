@@ -820,6 +820,14 @@ class TestSearchModes:
             language=None, title=None, require_cover=False, media_type=None, access=None,
         )
 
+    def test_prefer_provider_forwarded(self, mock_empty_search):
+        client.get("/search?query=ebook_provider:standard_ebooks&prefer_provider=Standard_Ebooks")
+        assert mock_empty_search.call_args.kwargs["prefer_provider"] == "standard_ebooks"
+
+    def test_a_prefer_provider_that_names_no_provider_is_none(self, mock_empty_search):
+        client.get("/search?query=test&prefer_provider=x:*")
+        assert "prefer_provider" not in mock_empty_search.call_args.kwargs
+
     def test_access_print_disabled_forwarded(self, mock_empty_search):
         client.get("/search?query=test&access=print_disabled")
         mock_empty_search.assert_called_once_with(
