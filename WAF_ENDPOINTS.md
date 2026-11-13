@@ -40,6 +40,7 @@ matches nothing.
 - **`mode` and `media_type` are lists too**: `mode=ebooks,open_access`, `media_type=ebook,audiobook` (commas URL-encoded as `%2C` in the links the feed emits), on the same three endpoints
 - **Genre authors query params**: `/genres/authors` takes `genre` (comma-separated codes such as `fantasy,sci-fi`), `language`, `limit` and `page`, and each page links the next with `page=`
 - **Author query params**: `/authors/{olid}` takes `page`, `limit`, `mode`, `language`, `media_type` and `access`
+- **Author books query params**: `/authors/{olid}/books` takes those and `sort`, and `custom_title`, free text (a shelf heading such as `More by Jane Austen`) that the feed keeps on its own page and facet links
 - **Search query params**: `/search` query parameters contain Solr syntax (`[]`, `*`, `:`, spaces) — the WAF must not block these as injection attempts
 - **Link relation docs**: `/rel/…` serves HTML, not OPDS JSON — the page a `rel` such as `https://openlibrary.org/opds/rel/facet/availability` resolves to. GET only, no query parameters
 - **Docs endpoints**: `/docs`, `/redoc`, `/openapi.json` are disabled unconditionally in the `FastAPI(...)` constructor; block them at the WAF as well

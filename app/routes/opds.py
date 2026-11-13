@@ -3,13 +3,14 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 from typing import Literal, Optional
 import asyncio
+import copy
 import json
 import re
 import time
 import inspect
 
 import httpx
-from urllib.parse import urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse
@@ -721,6 +722,31 @@ def _all_books_title(author_name: Optional[str]) -> str:
     return f"All {author_name}'s books" if author_name else "All books"
 
 
+def _with_custom_title(data: dict, feed_path: str, title: str) -> dict:
+    """The feed titled ``title``, its links back to itself (self, its pages,
+    its facets) carrying ``custom_title`` so the title holds as a reader
+    pages or narrows it. Applied after the cache, which keeps one copy of
+    the feed for every title asked of it."""
+    def titled(href: str) -> str:
+        parts = urlsplit(href)
+        if not parts.path.endswith(feed_path):
+            return href
+        query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "custom_title"]
+        query.append(("custom_title", title))
+        return urlunsplit(parts._replace(query=urlencode(query)))
+
+    out = copy.deepcopy(data)
+    out.setdefault("metadata", {})["title"] = title
+    for link in out.get("links") or []:
+        if isinstance(link.get("href"), str):
+            link["href"] = titled(link["href"])
+    for facet in out.get("facets") or []:
+        for link in facet.get("links") or []:
+            if isinstance(link.get("href"), str):
+                link["href"] = titled(link["href"])
+    return out
+
+
 def _author_feed_data(catalog: Catalog, info: AuthorInfo) -> dict:
     """Serialise an author feed with the author's photo as a feed-level
     ``images`` collection, which the OPDS 2.0 feed schema admits as a
@@ -946,10 +972,11 @@ async def opds_author_books(
     media_type: Optional[str] = Query(default=None, description=_FILTER_DOCS["media_type"]),
     access: Optional[str] = Query(default=None, description=_FILTER_DOCS["access"]),
     sort: Optional[AuthorSort] = Query(default=None, description="Sort order of the author's books, an Open Library search sort. Omit for relevance."),
+    custom_title: Optional[str] = Query(default=None, max_length=200, description="The feed's title in place of \"All X's books\", e.g. the heading of the shelf it was opened from (\"More by X\"); kept on the feed's own page and facet links."),
     cache: CacheBackend = Depends(get_cache),
 ):
     """Every book by an author, paginated and faceted, titled "All X's
-    books"; ``up`` leads back to the author's page."""
+    books" or ``custom_title``; ``up`` leads back to the author's page."""
     logger.info("GET /authors/%s/books page=%s limit=%s mode=%s language=%s media_type=%s access=%s sort=%s", olid, page, limit, mode, language, media_type, access, sort)
     base = _base_url(request)
     provider = get_provider(base)
@@ -1033,4 +1060,7 @@ async def opds_author_books(
         return catalog.model_dump()
 
     data = await cache.cached(catalog_key, TTL_AUTHOR_CATALOG_SECONDS, _fetch_catalog)
+    title = (custom_title or "").strip()
+    if title:
+        data = _with_custom_title(data, f"/authors/{olid}/books", title)
     return opds_response(data)

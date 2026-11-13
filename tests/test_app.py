@@ -1494,6 +1494,28 @@ class TestOpdsAuthors:
         hrefs = [l["href"] for f in data["facets"] for l in f["links"]]
         assert hrefs and all(h.startswith("http://testserver/authors/OL1234A/books") for h in hrefs)
 
+    def test_custom_title_titles_the_books_feed(self):
+        record = _make_record()
+        with patch(FETCH_AUTHOR_INFO_PATCH_TARGET, return_value=_author_info("Author", None)), \
+             patch(SEARCH_PATCH_TARGET, return_value=_make_search_response(records=[record], total=50)):
+            plain = client.get("/authors/OL1234A/books").json()
+            data = client.get("/authors/OL1234A/books", params={"custom_title": "More by Author"}).json()
+        assert plain["metadata"]["title"] == "All Author's books"
+        assert data["metadata"]["title"] == "More by Author"
+
+    def test_custom_title_rides_the_feeds_own_links_and_not_up(self):
+        record = _make_record()
+        with patch(FETCH_AUTHOR_INFO_PATCH_TARGET, return_value=_author_info("Author", None)), \
+             patch(SEARCH_PATCH_TARGET, return_value=_make_search_response(records=[record], total=50)):
+            data = client.get("/authors/OL1234A/books", params={"custom_title": "More by Author", "mode": "ebooks"}).json()
+        links = {l["rel"]: l["href"] for l in data["links"] if isinstance(l["rel"], str)}
+        for rel in ("self", "first", "next"):
+            assert "custom_title=More+by+Author" in links[rel], rel
+            assert "mode=ebooks" in links[rel], rel
+        assert "custom_title" not in links["up"]
+        hrefs = [l["href"] for f in data["facets"] for l in f["links"]]
+        assert hrefs and all(h.count("custom_title=More+by+Author") == 1 for h in hrefs)
+
     def test_no_books_and_no_bio_returns_404_on_the_books_feed_too(self):
         with patch(FETCH_AUTHOR_INFO_PATCH_TARGET, return_value=_author_info(None, None)), \
              patch(SEARCH_PATCH_TARGET, return_value=_make_search_response(records=[], total=0)):
