@@ -459,6 +459,22 @@ async def opds_home(
     return opds_response(data)
 
 
+# The provider whose printing a search's results lead with when the client
+# names none: Standard Ebooks' editions are the best-made free ones, and a
+# work otherwise leads with the Archive's printing that ranks first.
+DEFAULT_PREFERRED_PROVIDER = "standard_ebooks"
+
+
+def default_provider(prefer_provider: Optional[str], media_type: Optional[str]) -> Optional[str]:
+    """The ``prefer_provider`` a search is made with: the client's, or
+    ``DEFAULT_PREFERRED_PROVIDER`` when it names none. An empty value asks
+    for no provider. Not for audiobooks alone, where the provider's
+    printings are not listed and the extra edition calls find nothing."""
+    if prefer_provider is not None:
+        return prefer_provider
+    return None if lists_recordings(media_type) else DEFAULT_PREFERRED_PROVIDER
+
+
 @router.get("/search", summary="OPDS 2.0 search")
 async def opds_search(
     request: Request,
@@ -473,7 +489,7 @@ async def opds_search(
     access: Optional[str] = Query(default=None, description="Access filter: general (default), print_disabled."),
     work: Optional[str] = Query(default=None, description="TEMPORARY: a work, OL…W, answered as GET /works/{olid} would be, until the WAF admits /works/."),
     edition: Optional[str] = Query(default=None, description="TEMPORARY, with `work`: the edition, OL…M, the work leads with."),
-    prefer_provider: Optional[str] = Query(default=None, description="A provider's name as Open Library spells it (e.g. 'standard_ebooks'): each work lists that provider's printing first, where it has one, and leads with it. Does not narrow the search; ask for the provider's books in `query` (ebook_provider:…)."),
+    prefer_provider: Optional[str] = Query(default=None, description="A provider's name as Open Library spells it (e.g. 'standard_ebooks'): each work lists that provider's printing first, where it has one, and leads with it. Does not narrow the search; ask for the provider's books in `query` (ebook_provider:…). Omitted, standard_ebooks (none for audiobooks alone); empty, no provider."),
     cache: CacheBackend = Depends(get_cache),
 ):
     if work is not None:
@@ -491,7 +507,7 @@ async def opds_search(
     language = canonical_language(language)
     mode = canonical_mode(mode)
     media_type = canonical_media_type(media_type)
-    prefer_provider = canonical_provider(prefer_provider)
+    prefer_provider = canonical_provider(default_provider(prefer_provider, media_type))
     self_href = f"{base}/search?{request.url.query}" if request.url.query else f"{base}/search"
 
     key = make_key("search", {

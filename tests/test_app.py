@@ -430,6 +430,7 @@ class TestOpdsSearch:
         mock_empty_search.assert_called_once_with(
             query="test", limit=10, offset=10, sort=None, facets={"mode": "everything"},
             language=None, title=None, require_cover=False, media_type=None, access=None,
+            prefer_provider="standard_ebooks",
         )
 
     def test_invalid_limit_rejected(self):
@@ -811,6 +812,7 @@ class TestSearchModes:
         mock_empty_search.assert_called_once_with(
             query="test", limit=25, offset=0, sort=None, facets={"mode": "ebooks"},
             language=None, title=None, require_cover=False, media_type=None, access=None,
+            prefer_provider="standard_ebooks",
         )
 
     def test_open_access_mode_forwarded(self, mock_empty_search):
@@ -818,6 +820,7 @@ class TestSearchModes:
         mock_empty_search.assert_called_once_with(
             query="test", limit=25, offset=0, sort=None, facets={"mode": "open_access"},
             language=None, title=None, require_cover=False, media_type=None, access=None,
+            prefer_provider="standard_ebooks",
         )
 
     def test_prefer_provider_forwarded(self, mock_empty_search):
@@ -828,11 +831,28 @@ class TestSearchModes:
         client.get("/search?query=test&prefer_provider=x:*")
         assert "prefer_provider" not in mock_empty_search.call_args.kwargs
 
+    def test_prefers_standard_ebooks_when_none_is_named(self, mock_empty_search):
+        client.get("/search?query=sense%20and%20sensibility")
+        assert mock_empty_search.call_args.kwargs["prefer_provider"] == "standard_ebooks"
+
+    def test_an_empty_prefer_provider_prefers_none(self, mock_empty_search):
+        client.get("/search?query=test&prefer_provider=")
+        assert "prefer_provider" not in mock_empty_search.call_args.kwargs
+
+    def test_audiobooks_alone_prefer_no_provider(self, mock_empty_search):
+        client.get("/search?query=test&media_type=audiobook")
+        assert "prefer_provider" not in mock_empty_search.call_args.kwargs
+
+    def test_both_media_types_prefer_standard_ebooks(self, mock_empty_search):
+        client.get("/search?query=test&media_type=ebook,audiobook")
+        assert mock_empty_search.call_args.kwargs["prefer_provider"] == "standard_ebooks"
+
     def test_access_print_disabled_forwarded(self, mock_empty_search):
         client.get("/search?query=test&access=print_disabled")
         mock_empty_search.assert_called_once_with(
             query="test", limit=25, offset=0, sort=None, facets={"mode": "everything"},
             language=None, title=None, require_cover=False, media_type=None, access="print_disabled",
+            prefer_provider="standard_ebooks",
         )
 
     def test_buyable_mode_forwarded(self, mock_empty_search):
@@ -840,6 +860,7 @@ class TestSearchModes:
         mock_empty_search.assert_called_once_with(
             query="test", limit=25, offset=0, sort=None, facets={"mode": "buyable"},
             language=None, title=None, require_cover=False, media_type=None, access=None,
+            prefer_provider="standard_ebooks",
         )
 
 
@@ -965,6 +986,7 @@ class TestMediaTypeFacet:
         mock_empty_search.assert_called_once_with(
             query="test", limit=25, offset=0, sort=None, facets={"mode": "everything"},
             language=None, title=None, require_cover=False, media_type="ebook", access=None,
+            prefer_provider="standard_ebooks",
         )
 
     def test_media_type_in_build_facets_call(self, mock_empty_search):
