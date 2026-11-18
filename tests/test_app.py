@@ -1733,6 +1733,22 @@ class TestAuthorPage:
         assert links["self"].endswith("/authors/OL31353A/books?sort=title")
         assert links["next"].endswith("/authors/OL31353A/books?page=2&sort=title")
 
+    def test_popular_books_carousel_prefers_standard_ebooks(self):
+        _, mock_search = self._get("/authors/OL31353A")
+        assert mock_search.call_args.kwargs["prefer_provider"] == "standard_ebooks"
+
+    def test_audiobooks_alone_carousel_prefers_no_provider(self):
+        _, mock_search = self._get("/authors/OL31353A?media_type=audiobook")
+        assert "prefer_provider" not in mock_search.call_args.kwargs
+
+    def test_books_feed_prefers_standard_ebooks(self):
+        _, mock_search = self._get("/authors/OL31353A/books?mode=ebooks&sort=rating")
+        assert mock_search.call_args.kwargs["prefer_provider"] == "standard_ebooks"
+
+    def test_audiobooks_alone_books_feed_prefers_no_provider(self):
+        _, mock_search = self._get("/authors/OL31353A/books?media_type=audiobook")
+        assert "prefer_provider" not in mock_search.call_args.kwargs
+
     def test_unknown_sort_is_rejected(self):
         resp, _ = self._get("/authors/OL31353A/books?sort=bogus")
         assert resp.status_code == 422

@@ -880,11 +880,15 @@ async def opds_authors(
     language = canonical_language(language)
     mode = canonical_mode(mode)
     media_type = canonical_media_type(media_type)
+    # The carousel's books lead with Standard Ebooks' printing where their
+    # work has one, as a search's do.
+    prefer_provider = canonical_provider(default_provider(None, media_type))
 
     info_key = make_key("author_info", {"olid": olid})
     page_key = make_key("author_page", {
         "base": base, "olid": olid, "mode": mode,
         "language": language, "media_type": media_type, "access": access,
+        "prefer_provider": prefer_provider,
     })
 
     async def _fetch_info() -> dict:
@@ -904,6 +908,7 @@ async def opds_authors(
                 media_type=media_type,
                 require_cover=False,
                 access=access,
+                **({"prefer_provider": prefer_provider} if prefer_provider else {}),
             )
         except Exception as exc:
             logger.warning("popular books for %s unavailable: %s", olid, exc)
@@ -999,12 +1004,15 @@ async def opds_author_books(
     language = canonical_language(language)
     mode = canonical_mode(mode)
     media_type = canonical_media_type(media_type)
+    # Each book leads with Standard Ebooks' printing where its work has one,
+    # as on the author's page and in a search.
+    prefer_provider = canonical_provider(default_provider(None, media_type))
 
     info_key = make_key("author_info", {"olid": olid})
     catalog_key = make_key("author_catalog", {
         "base": base, "olid": olid, "page": page, "limit": limit, "mode": mode,
         "language": language, "media_type": media_type, "access": access,
-        "sort": sort,
+        "sort": sort, "prefer_provider": prefer_provider,
     })
 
     async def _fetch_info() -> dict:
@@ -1026,6 +1034,7 @@ async def opds_author_books(
                     media_type=media_type,
                     require_cover=False,
                     access=access,
+                    **({"prefer_provider": prefer_provider} if prefer_provider else {}),
                 ),
             )
         info = AuthorInfo(**info_data)
