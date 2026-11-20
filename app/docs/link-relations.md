@@ -59,7 +59,8 @@ both.
 
 The group titled Accessibility. Its options set `access`: `general`, the option
 with no `access`, hides print-disabled-only books; `print_disabled` shows
-only those.
+them beside all the other books, for a reader with print-disability access.
+To show only the print-disabled books, add `mode=print_disabled`.
 
 ### facet/sort
 

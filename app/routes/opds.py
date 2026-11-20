@@ -438,7 +438,7 @@ async def opds_home(
     language: Optional[str] = Query(default=None, description="Comma-separated ISO 639-1 language filter, the preferred one first (e.g. 'en' or 'en,fr'). Omit for all languages."),
     page: int = Query(default=1, ge=1, description="Group page (each page loads a batch of carousels)"),
     media_type: Optional[str] = Query(default=None, description="Media type filter: ebook, audiobook, or both comma-separated. Omit for all."),
-    access: Optional[str] = Query(default=None, description="Access filter: general (default), print_disabled."),
+    access: Optional[str] = Query(default=None, description="Access filter: general (default, without print-disabled books), or print_disabled (with them)."),
     limit: int = Query(default=0, ge=0, le=100, description="Per-carousel publication count (0 = language default: 25 EN / 100 non-EN)."),
     cache: CacheBackend = Depends(get_cache),
 ):
@@ -486,7 +486,7 @@ async def opds_search(
     title: Optional[str] = Query(default=None, description="Display title for the results page"),
     language: Optional[str] = Query(default=None, description="Comma-separated ISO 639-1 language filter, the preferred one first (e.g. 'en' or 'en,fr'). Omit for all languages."),
     media_type: Optional[str] = Query(default=None, description="Media type filter: ebook, audiobook, or both comma-separated. Omit for all."),
-    access: Optional[str] = Query(default=None, description="Access filter: general (default), print_disabled."),
+    access: Optional[str] = Query(default=None, description="Access filter: general (default, without print-disabled books), or print_disabled (with them)."),
     work: Optional[str] = Query(default=None, description="TEMPORARY: a work, OL…W, answered as GET /works/{olid} would be, until the WAF admits /works/."),
     edition: Optional[str] = Query(default=None, description="TEMPORARY, with `work`: the edition, OL…M, the work leads with."),
     prefer_provider: Optional[str] = Query(default=None, description="A provider's name as Open Library spells it (e.g. 'standard_ebooks'): each work lists that provider's printing first, where it has one, and leads with it. Does not narrow the search; ask for the provider's books in `query` (ebook_provider:…). Omitted, standard_ebooks (none for audiobooks alone); empty, no provider."),
@@ -614,7 +614,7 @@ async def opds_works(
     request: Request,
     work_olid: str,
     language: Optional[str] = Query(default=None, description="Comma-separated ISO 639-1 codes, the preferred one first: only editions in these languages are listed. Omit for all languages."),
-    access: Optional[str] = Query(default=None, description="Access filter: general (default), print_disabled."),
+    access: Optional[str] = Query(default=None, description="Access filter: general (default, without print-disabled books), or print_disabled (with them)."),
     edition: Optional[str] = Query(default=None, description="The edition, OL…M, to lead with, ahead of any that ranks better. One the work does not have is ignored."),
     media_type: Optional[str] = Query(default=None, description="Media type filter: 'audiobook' lists the work's recordings alone. Anything else lists every edition."),
     cache: CacheBackend = Depends(get_cache),
@@ -777,7 +777,7 @@ def _author_feed_data(catalog: Catalog, info: AuthorInfo) -> dict:
 _FILTER_DOCS = {
     "language": "Comma-separated ISO 639-1 language filter, the preferred one first (e.g. 'en' or 'en,fr'). Omit for all languages.",
     "media_type": "Media type filter: ebook, audiobook, or both comma-separated. Omit for all.",
-    "access": "Access filter: general (default), print_disabled.",
+    "access": "Access filter: general (default, without print-disabled books), or print_disabled (with them).",
 }
 
 
