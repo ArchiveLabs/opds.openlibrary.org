@@ -503,12 +503,37 @@ async def opds_search(
         )
     logger.info("GET /search query=%r limit=%s page=%s sort=%s mode=%s language=%s media_type=%s access=%s", query, limit, page, sort, mode, language, media_type, access)
     base = _base_url(request)
+    self_href = f"{base}/search?{request.url.query}" if request.url.query else f"{base}/search"
+    data = await _search_feed(
+        base, self_href, query=query, limit=limit, page=page, sort=sort, mode=mode, title=title,
+        language=language, media_type=media_type, access=access, prefer_provider=prefer_provider, cache=cache,
+    )
+    return opds_response(data)
+
+
+async def _search_feed(
+    base: str,
+    self_href: str,
+    *,
+    query: str,
+    limit: int,
+    page: int,
+    sort: Optional[str],
+    mode: str,
+    title: Optional[str],
+    language: Optional[str],
+    media_type: Optional[str],
+    access: Optional[str],
+    prefer_provider: Optional[str],
+    cache: CacheBackend,
+) -> dict:
+    """A search's feed, as its data: the results of ``query`` under
+    ``self_href``, paged and faceted, cached by the whole of what was asked."""
     provider = get_provider(base)
     language = canonical_language(language)
     mode = canonical_mode(mode)
     media_type = canonical_media_type(media_type)
     prefer_provider = canonical_provider(default_provider(prefer_provider, media_type))
-    self_href = f"{base}/search?{request.url.query}" if request.url.query else f"{base}/search"
 
     key = make_key("search", {
         "base": base, "self": self_href, "query": query, "limit": limit, "page": page,
@@ -578,11 +603,10 @@ async def opds_search(
         total = (d.get("metadata") or {}).get("numberOfItems") or 0
         return total == 0 or bool(d.get("publications"))
 
-    data = await cache.cached_swr(
+    return await cache.cached_swr(
         key, TTL_SEARCH_SECONDS, TTL_SEARCH_STALE_SECONDS, _fetch_page,
         is_valid=_search_is_valid,
     )
-    return opds_response(data)
 
 
 @router.get("/books/{edition_olid}", summary="OPDS 2.0 single edition")
