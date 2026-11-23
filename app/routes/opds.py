@@ -883,6 +883,102 @@ async def opds_genre_authors(
     return opds_response(catalog.model_dump())
 
 
+# At most this many authors a feed of their books: a client draws a few of
+# the authors a reader follows, and the Solr query stays short.
+AUTHORS_BOOKS_MAX = 10
+AUTHORS_BOOKS_LIMIT = 25
+AUTHORS_BOOKS_SORT = "trending"
+_AUTHOR_KEY = re.compile(r"OL[0-9]+A")
+
+
+def _authors_books_href(base: str, keys: list[str], params: dict[str, str]) -> str:
+    return f"{base}/authors/books?{urlencode({'author': ','.join(keys), **params})}"
+
+
+def _search_links_as_authors_books(data: dict, base: str, query: str, keys: list[str]) -> dict:
+    """The feed with each link to the search it was made of (its pages, its
+    facets) spelled as the authors' books, so that a filter or a next page
+    stays on this feed."""
+    search_path = urlsplit(f"{base}/search").path
+
+    def respelled(href: str) -> str:
+        parts = urlsplit(href)
+        if parts.path != search_path:
+            return href
+        params = dict(parse_qsl(parts.query, keep_blank_values=True))
+        if params.get("query") != query:
+            return href
+        params.pop("query")
+        if params.get("sort") == AUTHORS_BOOKS_SORT:
+            params.pop("sort")
+        else:
+            return href
+        if params.get("limit") == str(AUTHORS_BOOKS_LIMIT):
+            params.pop("limit")
+        params.pop("prefer_provider", None)
+        return _authors_books_href(base, keys, params)
+
+    out = copy.deepcopy(data)
+    for link in out.get("links") or []:
+        if isinstance(link.get("href"), str):
+            link["href"] = respelled(link["href"])
+    for facet in out.get("facets") or []:
+        for link in facet.get("links") or []:
+            if isinstance(link.get("href"), str):
+                link["href"] = respelled(link["href"])
+    return out
+
+
+@router.get("/authors/books", summary="OPDS 2.0 feed of the books of some authors")
+async def opds_authors_books(
+    request: Request,
+    author: str = Query(..., description=f"Comma-separated author keys (OL…A), at most {AUTHORS_BOOKS_MAX}."),
+    page: int = Query(default=1, ge=1),
+    limit: int = Query(default=AUTHORS_BOOKS_LIMIT, ge=1, le=100),
+    mode: str = Query(default="everything"),
+    language: Optional[str] = Query(default=None, description=_FILTER_DOCS["language"]),
+    media_type: Optional[str] = Query(default=None, description=_FILTER_DOCS["media_type"]),
+    access: Optional[str] = Query(default=None, description=_FILTER_DOCS["access"]),
+    title: Optional[str] = Query(default=None, max_length=200, description="The feed's title, e.g. the heading of the shelf it was opened from."),
+    cache: CacheBackend = Depends(get_cache),
+):
+    """The books of the given authors together, the most read of late
+    first: what a client shows from the authors a reader follows. The front
+    page links it by a template (``REL_AUTHORS_BOOKS``). The keys are read
+    as a set, so one set of authors is one feed and one cache entry
+    whatever order they were named in."""
+    logger.info("GET /authors/books author=%s page=%s limit=%s mode=%s language=%s media_type=%s access=%s", author, page, limit, mode, language, media_type, access)
+    keys = sorted(set(k.strip() for k in author.split(",") if k.strip()), key=lambda k: (len(k), k))
+    bad = [k for k in keys if not _AUTHOR_KEY.fullmatch(k)]
+    if not keys or bad:
+        raise HTTPException(status_code=400, detail=f"Not an author key: {', '.join(bad) or author!r}")
+    if len(keys) > AUTHORS_BOOKS_MAX:
+        raise HTTPException(status_code=400, detail=f"At most {AUTHORS_BOOKS_MAX} authors, not {len(keys)}")
+
+    base = _base_url(request)
+    language = canonical_language(language)
+    mode = canonical_mode(mode)
+    media_type = canonical_media_type(media_type)
+    title = (title or "").strip() or None
+    params = {
+        **({"page": str(page)} if page > 1 else {}),
+        **({"limit": str(limit)} if limit != AUTHORS_BOOKS_LIMIT else {}),
+        **({"mode": mode} if mode != "everything" else {}),
+        **({"language": language} if language else {}),
+        **({"media_type": media_type} if media_type else {}),
+        **({"access": access} if access and access != "general" else {}),
+        **({"title": title} if title else {}),
+    }
+    query = f"author_key:({' OR '.join(keys)})"
+    data = await _search_feed(
+        base, _authors_books_href(base, keys, params),
+        query=query, limit=limit, page=page, sort=AUTHORS_BOOKS_SORT, mode=mode,
+        title=title or "Books by these authors", language=language, media_type=media_type,
+        access=access, prefer_provider=None, cache=cache,
+    )
+    return opds_response(_search_links_as_authors_books(data, base, query, keys))
+
+
 @router.get("/authors/{olid}", summary="OPDS 2.0 author page")
 async def opds_authors(
     request: Request,

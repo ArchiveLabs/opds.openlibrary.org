@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from unittest.mock import MagicMock, patch
-from urllib.parse import unquote_plus
+from urllib.parse import unquote_plus, urlencode
 
 import httpx
 import pytest
@@ -167,6 +167,12 @@ class TestOpdsHome:
         data = client.get("/").json()
         [link] = [l for l in data["links"] if l["rel"] == "https://openlibrary.org/opds/rel/genre/authors"]
         assert link["href"].endswith("/genres/authors{?genre,language}")
+        assert link["templated"] is True
+
+    def test_it_links_the_books_of_some_authors_by_a_template(self, mock_single_record):
+        data = client.get("/").json()
+        [link] = [l for l in data["links"] if l["rel"] == "https://openlibrary.org/opds/rel/authors/books"]
+        assert link["href"].endswith("/authors/books{?author,language,limit,title}")
         assert link["templated"] is True
 
     def test_groups_present(self, mock_single_record):
@@ -2896,6 +2902,11 @@ class TestRelRoute:
         assert r.status_code == 200
         assert 'id="genre-authors"' in r.text
 
+    def test_the_authors_books_rel_resolves(self):
+        r = client.get("/rel/authors/books")
+        assert r.status_code == 200
+        assert 'id="authors-books"' in r.text
+
     def test_the_genre_scheme_resolves_too(self):
         from pyopds2_openlibrary import SCHEME_GENRE
 
@@ -2997,3 +3008,68 @@ class TestGenreAuthors:
         with patch(FETCH_GENRE_AUTHORS_PATCH_TARGET, side_effect=error):
             resp = client.get("/genres/authors?genre=fantasy")
         assert resp.status_code >= 500
+
+
+# ---------------------------------------------------------------------------
+# /authors/books
+# ---------------------------------------------------------------------------
+
+class TestAuthorsBooks:
+    def _get(self, path, facets=None):
+        with patch(SEARCH_PATCH_TARGET, return_value=_make_search_response(records=[_make_record()], total=1)) as mock_search, \
+             patch(BUILD_FACETS_PATCH_TARGET, create=True, return_value=facets or []):
+            resp = client.get(path)
+        return resp, mock_search
+
+    def test_asks_for_the_authors_books_the_most_read_of_late_first(self):
+        resp, mock_search = self._get("/authors/books?author=OL2A,OL1A&language=en,fr&limit=13")
+        assert resp.status_code == 200
+        assert "application/opds+json" in resp.headers["content-type"]
+        kwargs = mock_search.call_args.kwargs
+        assert kwargs["query"] == "author_key:(OL1A OR OL2A)"
+        assert kwargs["sort"] == "trending"
+        assert kwargs["limit"] == 13
+        assert kwargs["language"] == "en,fr"
+        assert len(resp.json()["publications"]) == 1
+
+    def test_one_set_of_authors_is_one_feed_in_any_order(self):
+        rec = RecordingCacheBackend()
+        fastapi_app.dependency_overrides[get_cache] = lambda: rec
+        first, _ = self._get("/authors/books?author=OL10A,OL9A")
+        second, _ = self._get("/authors/books?author=OL9A,OL10A,OL9A")
+        [(a, _), (b, _)] = [(k, t) for k, t in rec.cached_calls if k.startswith("opds:search:")]
+        assert a == b
+        selfs = [[l["href"] for l in r.json()["links"] if l["rel"] == "self"][0] for r in (first, second)]
+        assert selfs[0] == selfs[1]
+        assert selfs[0].endswith("/authors/books?author=OL9A%2COL10A")
+
+    def test_the_title_is_the_clients(self):
+        resp, mock_search = self._get("/authors/books?author=OL1A&title=From+authors+you+follow")
+        assert resp.json()["metadata"]["title"] == "From authors you follow"
+        self_href = [l["href"] for l in resp.json()["links"] if l["rel"] == "self"][0]
+        assert "title=From+authors+you+follow" in self_href
+
+    def test_a_filter_stays_on_the_feed(self):
+        query = "author_key:(OL1A OR OL2A)"
+        facets = [{
+            "metadata": {"title": "Format"},
+            "links": [
+                {"href": f"http://testserver/search?{urlencode({'query': query, 'sort': 'trending', 'media_type': 'audiobook', 'title': 'T'})}"},
+                {"href": "http://testserver/search?query=other&sort=trending"},
+            ],
+        }]
+        resp, _ = self._get("/authors/books?author=OL1A,OL2A&title=T", facets=facets)
+        links = resp.json()["facets"][0]["links"]
+        assert links[0]["href"] == "http://testserver/authors/books?author=OL1A%2COL2A&media_type=audiobook&title=T"
+        assert links[1]["href"] == "http://testserver/search?query=other&sort=trending"
+
+    @pytest.mark.parametrize("author", ["", "OL1W", "OL1A,books", ",".join(f"OL{i}A" for i in range(11))])
+    def test_refuses_what_is_not_a_few_author_keys(self, author):
+        resp, mock_search = self._get(f"/authors/books?author={author}")
+        assert resp.status_code == 400
+        assert not mock_search.called
+
+    def test_an_author_page_is_still_an_author_page(self):
+        with patch(FETCH_AUTHOR_INFO_PATCH_TARGET, return_value=_author_info("A", "B")), \
+             patch(SEARCH_PATCH_TARGET, return_value=_make_search_response(records=[_make_record()], total=1)):
+            assert client.get("/authors/OL1A").status_code == 200

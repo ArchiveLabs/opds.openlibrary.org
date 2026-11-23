@@ -19,6 +19,7 @@ matches nothing.
 | Work (its editions) | GET | `^/works/OL[0-9]+W(\?.*)?$` — until it is live, works are served at `/search?work=OL…W` (see `_works_via_search` in `app/routes/opds.py`) |
 | Author Catalog | GET | `^/authors/OL[0-9]+A(\?.*)?$` |
 | A genre's authors | GET | `^/genres/authors(\?.*)?$` |
+| Some authors' books | GET | `^/authors/books(\?.*)?$` |
 | Link relation docs | GET | `^/rel(/[a-z0-9/-]*)?$` |
 | Health Check | GET | `^/health$` |
 | Service Worker | GET | `^/sw\.js$` |
@@ -28,7 +29,7 @@ matches nothing.
 ## Combined Allow-List
 
 ```
-^/(\?.*|search(\?.*)?|books/OL[0-9]+M|works/OL[0-9]+W(\?.*)?|authors/OL[0-9]+A(\?.*)?|genres/authors(\?.*)?|rel(/[a-z0-9/-]*)?|health|sw\.js|icloud/asset(\?.*)?|icloud/relay-status)?$
+^/(\?.*|search(\?.*)?|books/OL[0-9]+M|works/OL[0-9]+W(\?.*)?|authors/OL[0-9]+A(\?.*)?|authors/books(\?.*)?|genres/authors(\?.*)?|rel(/[a-z0-9/-]*)?|health|sw\.js|icloud/asset(\?.*)?|icloud/relay-status)?$
 ```
 
 ## Notes
@@ -39,6 +40,7 @@ matches nothing.
 - **`language` is a list**: `language=en,fr,de` (URL-encoded `en%2Cfr%2Cde`), comma-separated ISO 639-1 codes, on `/`, `/search` and `/authors/{olid}` — the WAF must not treat the commas as anything
 - **`mode` and `media_type` are lists too**: `mode=ebooks,open_access`, `media_type=ebook,audiobook` (commas URL-encoded as `%2C` in the links the feed emits), on the same three endpoints
 - **Genre authors query params**: `/genres/authors` takes `genre` (comma-separated codes such as `fantasy,sci-fi`), `language`, `limit` and `page`, and each page links the next with `page=`
+- **Some authors' books query params**: `/authors/books` takes `author` (one to ten comma-separated keys such as `OL23919A,OL2162284A`), `language`, `limit`, `page`, `mode`, `media_type`, `access` and `title`, free text (a shelf heading such as `From authors you follow`)
 - **Author query params**: `/authors/{olid}` takes `page`, `limit`, `mode`, `language`, `media_type` and `access`
 - **Author books query params**: `/authors/{olid}/books` takes those and `sort`, and `custom_title`, free text (a shelf heading such as `More by Jane Austen`) that the feed keeps on its own page and facet links
 - **Search query params**: `/search` query parameters contain Solr syntax (`[]`, `*`, `:`, spaces) — the WAF must not block these as injection attempts

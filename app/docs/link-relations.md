@@ -151,6 +151,19 @@ of their books there, the genres taken in turn, twelve a page unless
 `limit` says otherwise, each page linking the next (`rel="next"`) while
 there are more. What a client offers a new reader to follow.
 
+### authors/books
+
+`https://openlibrary.org/opds/rel/authors/books`
+
+On the front page, a templated link to the books of some authors together:
+`/authors/books{?author,language,limit,title}`, where `author` is one to
+ten author keys (`OL23919A`), comma-separated, `language` the reader's
+languages as everywhere else, `limit` how many books a page, and `title`
+the feed's title. It answers a feed of their books that can be had, the
+most read of late first (`sort=trending`), paged with `rel="next"` and
+faceted as a search is. The keys are a set: their order does not change
+the feed. What a client shows from the authors a reader follows.
+
 ## Subject schemes
 
 A publication's `metadata.subject` is a list of subject objects
