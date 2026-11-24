@@ -495,7 +495,7 @@ async def opds_search(
     work: Optional[str] = Query(default=None, description="TEMPORARY: a work, OL…W, answered as GET /works/{olid} would be, until the WAF admits /works/."),
     edition: Optional[str] = Query(default=None, description="TEMPORARY, with `work`: the edition, OL…M, the work leads with."),
     prefer_provider: Optional[str] = Query(default=None, description="A provider's name as Open Library spells it (e.g. 'standard_ebooks'): each work lists that provider's printing first, where it has one, and leads with it. Does not narrow the search; ask for the provider's books in `query` (ebook_provider:…). Omitted, standard_ebooks (none for audiobooks alone); empty, no provider."),
-    category: Optional[str] = Query(default=None, description="A browsing category's code, as the front page's navigation names it (properties.code, e.g. 'fantasy'): its books, titled with its name, in place of `query` and `title`. The page's navigation is All and the category's subcategories."),
+    category: Optional[str] = Query(default=None, description="A browsing category's code, as the front page's navigation names it (properties.code, e.g. 'fantasy'): its books in place of `query`, titled with its name unless `title` is given. The page's navigation is All and the category's subcategories."),
     subcategory: Optional[str] = Query(default=None, description="With `category`: one of its subcategories' codes (e.g. 'epic'), the books of that subcategory alone."),
     cache: CacheBackend = Depends(get_cache),
 ):
@@ -519,8 +519,15 @@ async def opds_search(
         if target is None:
             raise HTTPException(status_code=404, detail=f"Unknown category: {category}/{subcategory or ''}".rstrip("/"))
         query = genre_query(target)
-        title = browse_target(category)["presentable_name"]
-        address = {"category": category, **({"subcategory": subcategory} if subcategory else {})}
+        # Titled with the category's name, unless the link names a title
+        # of its own (a client's shelf of the category), which its facets
+        # then keep with the codes.
+        address = {
+            "category": category,
+            **({"subcategory": subcategory} if subcategory else {}),
+            **({"title": title} if title else {}),
+        }
+        title = title or browse_target(category)["presentable_name"]
     data = await _search_feed(
         base, self_href, query=query, limit=limit, page=page, sort=sort, mode=mode, title=title,
         language=language, media_type=media_type, access=access, prefer_provider=prefer_provider,

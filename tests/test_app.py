@@ -1166,6 +1166,13 @@ class TestSearchCategory:
         assert data["metadata"]["title"] == "Fantasy"
         assert [n.get("rel") for n in data["navigation"]] == [None, "self", None, None, None]
 
+    def test_a_title_given_is_kept_and_its_facets_keep_it(self, mock_empty_search):
+        data = client.get("/search?sort=trending&category=fantasy&title=Similar+to+Dune").json()
+        assert data["metadata"]["title"] == "Similar to Dune"
+        for group in data["facets"]:
+            for link in group["links"]:
+                assert "category=fantasy&title=Similar+to+Dune" in link["href"]
+
     def test_the_facets_keep_the_codes(self, mock_empty_search):
         data = client.get("/search?sort=trending&category=fantasy&subcategory=epic").json()
         for group in data["facets"]:
