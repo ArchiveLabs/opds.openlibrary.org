@@ -98,3 +98,10 @@ __all__ = [
     "CACHE_ENABLED",
     "CORS_ENABLED",
 ]
+# --- Offline dictionaries ---------------------------------------------------
+#
+# The archive.org item that holds the reader app's dictionaries, which
+# ``scripts/build_dictionaries.py`` builds and a person uploads by hand. The
+# app asks ``/dictionaries/<file>`` here, so the item can move without an app
+# release. See app/routes/dictionaries.py.
+DICTIONARIES_ITEM: str = os.environ.get("DICTIONARIES_ITEM", "openlibrary-reader-dictionaries")

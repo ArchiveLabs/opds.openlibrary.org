@@ -14,6 +14,7 @@ from app import author_descriptions
 from app.cache import get_cache, LANG_OPTIONS_KEY, TTL_LANG_OPTIONS_SECONDS
 from app.exceptions import AuthorNotFound, EditionNotFound, UpstreamBusy, UpstreamError, WorkNotFound
 from app.logger import get_logger
+from app.routes.dictionaries import router as dictionaries_router
 from app.routes.icloud import router as icloud_router
 from app.routes.opds import home_warmer, router as opds_router
 from app.routes.rel import router as rel_router
@@ -170,3 +171,5 @@ app.include_router(opds_router)
 app.include_router(rel_router)
 # 404s every route unless ICLOUD_RELAY_ORIGINS is configured — see app/routes/icloud.py.
 app.include_router(icloud_router)
+# The reader app's offline dictionaries, on archive.org — see app/routes/dictionaries.py.
+app.include_router(dictionaries_router)
