@@ -131,9 +131,29 @@ answers 404 for an author with no photo rather than a blank image.
 
 ## Genres
 
-The front page's navigation is the catalogue's genres, one link each to the
-genre's feed. Each link's `properties` say its `code` (`fantasy`), the
-genre's own name, and the `icon` a client draws it with.
+The front page's navigation is the catalogue's genres, its sixteen browsing
+categories, one link each to the category's feed. Each link's `properties`
+say its `code` (`fantasy`), the category's own name, and the `icon` a
+client draws it with (`browse-fantasy`).
+
+A category's feed is `/search?sort=trending&category=<code>`, and one of
+its subcategories' `/search?sort=trending&category=<code>&subcategory=<code>`.
+The catalogue makes the query from the codes, and titles both with the
+category's name. Their `navigation` is All (the whole category) and the
+category's subcategories, the one shown marked `rel="self"`, each keeping
+the page's order, filter and languages. A category with no subcategories
+(Classics) has no navigation.
+
+### reading-interest
+
+`https://openlibrary.org/opds/rel/reading-interest`
+
+The front page's groups start with one titled Reading interests, whose
+`navigation` is the 25 interests a client asks a new reader to pick, each
+marked with this relation. An interest leads to one category's feed, or to
+one subcategory's (True crime to Crime and thrillers' True crime). Its
+`properties` say its `code` (`true-crime`), what `genre/authors` takes, and
+the `icon` a client draws it with (`interest-true-crime`).
 
 ### genre/authors
 
@@ -141,7 +161,8 @@ genre's own name, and the `icon` a client draws it with.
 
 On the front page, a templated link to the authors the readers of some
 genres read: `/genres/authors{?genre,language}`, where `genre` is one or
-more genre codes, comma-separated, and `language` the reader's languages as
+more reading interest codes (or category codes), comma-separated, and
+`language` the reader's languages as
 everywhere else. It answers a feed whose `navigation` is one entry per
 author, `rel="author"`, linking the author's page, with the author's
 portrait in `properties.portrait` (a link of the `portrait` relation, which
@@ -177,7 +198,7 @@ One is not.
 `https://openlibrary.org/opds/rel/genre`
 
 The subject whose `scheme` is this URL is the work's genre: the one of the
-catalogue's genres (the front page's navigation) that the most of its
+catalogue's browsing categories (the front page's navigation) that the most of its
 subjects name. It comes first in the list, its `code` is the genre's code
 (`sci-fi`), the one the front page's genre link says, and its link is that genre's feed, the same one the
 work's "Popular in" related feed points at. A work in no genre has no such

@@ -39,11 +39,11 @@ matches nothing.
 - **Homepage query params**: `/` takes `mode`, `language`, `page`, `media_type`, `access` and `limit`, and the feed itself links to `/?language=…`, `/?access=…` and `/?page=…` — a homepage pattern without `(\?.*)?` blocks the service's own facet and pagination links
 - **`language` is a list**: `language=en,fr,de` (URL-encoded `en%2Cfr%2Cde`), comma-separated ISO 639-1 codes, on `/`, `/search` and `/authors/{olid}` — the WAF must not treat the commas as anything
 - **`mode` and `media_type` are lists too**: `mode=ebooks,open_access`, `media_type=ebook,audiobook` (commas URL-encoded as `%2C` in the links the feed emits), on the same three endpoints
-- **Genre authors query params**: `/genres/authors` takes `genre` (comma-separated codes such as `fantasy,sci-fi`), `language`, `limit` and `page`, and each page links the next with `page=`
+- **Genre authors query params**: `/genres/authors` takes `genre` (comma-separated codes such as `fantasy,true-crime`), `language`, `limit` and `page`, and each page links the next with `page=`
 - **Some authors' books query params**: `/authors/books` takes `author` (one to ten comma-separated keys such as `OL23919A,OL2162284A`), `language`, `limit`, `page`, `mode`, `media_type`, `access` and `title`, free text (a shelf heading such as `From authors you follow`)
 - **Author query params**: `/authors/{olid}` takes `page`, `limit`, `mode`, `language`, `media_type` and `access`
 - **Author books query params**: `/authors/{olid}/books` takes those and `sort`, and `custom_title`, free text (a shelf heading such as `More by Jane Austen`) that the feed keeps on its own page and facet links
-- **Search query params**: `/search` query parameters contain Solr syntax (`[]`, `*`, `:`, spaces) — the WAF must not block these as injection attempts
+- **Search query params**: `/search` query parameters contain Solr syntax (`[]`, `*`, `:`, spaces) — the WAF must not block these as injection attempts. A browsing category is `/search?sort=trending&category=fantasy&subcategory=epic`, with the filter parameters after it
 - **Link relation docs**: `/rel/…` serves HTML, not OPDS JSON — the page a `rel` such as `https://openlibrary.org/opds/rel/facet/availability` resolves to. GET only, no query parameters
 - **Docs endpoints**: `/docs`, `/redoc`, `/openapi.json` are disabled unconditionally in the `FastAPI(...)` constructor; block them at the WAF as well
 - **Sentry debug**: `/sentry-debug` is always registered but answers 404 when `ENVIRONMENT == "production"` — block in production WAF rules

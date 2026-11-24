@@ -69,6 +69,11 @@ def _make_search_response(records=None, total=0):
     )
 
 
+def _carousels(data: dict) -> list[dict]:
+    """A front page's groups of books, without its group of reading interests."""
+    return [g for g in data.get("groups", []) if g.get("publications")]
+
+
 def _make_record(title="Test Book", edition_key="OL1M"):
     """Return a minimal OpenLibraryDataRecord."""
     from pyopds2_openlibrary import OpenLibraryDataRecord
@@ -176,9 +181,21 @@ class TestOpdsHome:
         assert link["templated"] is True
 
     def test_groups_present(self, mock_single_record):
-        """Page 1 returns first batch of groups (GROUPS_PER_PAGE=3)."""
+        """Page 1 returns the reading interests and the first batch of
+        carousels (GROUPS_PER_PAGE=3)."""
         data = client.get("/").json()
-        assert len(data.get("groups", [])) == 3
+        assert len(_carousels(data)) == 3
+
+    def test_the_reading_interests_lead_page_one(self, mock_single_record):
+        data = client.get("/").json()
+        interests = data["groups"][0]
+        assert interests["metadata"]["title"] == "Reading interests"
+        nav = interests["navigation"]
+        assert len(nav) == 25
+        assert all(n["rel"] == "https://openlibrary.org/opds/rel/reading-interest" for n in nav)
+        true_crime = next(n for n in nav if n["title"] == "True crime")
+        assert true_crime["properties"] == {"code": "true-crime", "icon": "interest-true-crime"}
+        assert "/search?sort=trending&category=crime-and-thrillers&subcategory=true-crime" in true_crime["href"]
 
     def test_page2_groups(self, mock_single_record):
         """Page 2 returns the next batch of groups."""
@@ -390,7 +407,7 @@ class TestOpdsHome:
         data = resp.json()
         # All groups are fetched, the failed one is dropped, and the survivors
         # are paginated — so page 1 still fills to GROUPS_PER_PAGE (3).
-        assert len(data.get("groups", [])) == 3
+        assert len(_carousels(data)) == 3
 
 
 # ---------------------------------------------------------------------------
@@ -1120,6 +1137,50 @@ class TestHomeWarmer:
 
     def test_nothing_recorded_nothing_warmed(self):
         assert self._pass(StoreCacheBackend()) == 0
+
+
+class TestSearchCategory:
+    """A browsing category is asked for by its codes: the catalogue makes its
+    query and title, and the page offers All and its subcategories."""
+
+    def test_the_category_is_searched_and_titled(self, mock_empty_search):
+        from pyopds2_openlibrary import browse_target, genre_query
+        data = client.get("/search?sort=trending&category=fantasy").json()
+        kwargs = mock_empty_search.call_args.kwargs
+        assert kwargs["query"] == genre_query(browse_target("fantasy"))
+        assert kwargs["title"] == "Fantasy"
+        assert data["metadata"]["title"] == "Fantasy"
+
+    def test_its_navigation_is_all_and_its_subcategories(self, mock_empty_search):
+        data = client.get("/search?sort=trending&category=fantasy&language=en").json()
+        nav = data["navigation"]
+        assert [n["title"] for n in nav] == ["All", "Epic", "Urban", "Historical", "Romance"]
+        assert nav[0]["rel"] == "self"
+        assert all("rel" not in n for n in nav[1:])
+        assert nav[1]["href"] == "http://testserver/search?sort=trending&category=fantasy&subcategory=epic&language=en"
+
+    def test_a_subcategory_is_its_own_books_under_the_categorys_title(self, mock_empty_search):
+        from pyopds2_openlibrary import browse_target, genre_query
+        data = client.get("/search?sort=trending&category=fantasy&subcategory=epic").json()
+        assert mock_empty_search.call_args.kwargs["query"] == genre_query(browse_target("fantasy", "epic"))
+        assert data["metadata"]["title"] == "Fantasy"
+        assert [n.get("rel") for n in data["navigation"]] == [None, "self", None, None, None]
+
+    def test_the_facets_keep_the_codes(self, mock_empty_search):
+        data = client.get("/search?sort=trending&category=fantasy&subcategory=epic").json()
+        for group in data["facets"]:
+            for link in group["links"]:
+                assert "category=fantasy&subcategory=epic" in link["href"]
+                assert "query=" not in link["href"]
+
+    def test_a_category_with_no_subcategories_has_no_navigation(self, mock_empty_search):
+        data = client.get("/search?sort=trending&category=classics").json()
+        assert not data.get("navigation")
+
+    def test_an_unknown_code_is_404(self, mock_empty_search):
+        assert client.get("/search?category=westerns").status_code == 404
+        assert client.get("/search?category=fantasy&subcategory=westerns").status_code == 404
+        assert not mock_empty_search.called
 
 
 class TestSearchCache:
@@ -2419,7 +2480,7 @@ class TestHomeEmptyGroupsFilteredBeforePagination:
 
         with patch(SEARCH_PATCH_TARGET, side_effect=fake_search):
             data = client.get("/?language=zu").json()
-        titles = [g["metadata"]["title"] for g in data.get("groups", [])]
+        titles = [g["metadata"]["title"] for g in _carousels(data)]
         # Both content-bearing groups must surface on page 1, with no empties.
         assert "Trending Books" in titles
         assert "Kids" in titles
@@ -2492,7 +2553,8 @@ class TestPublicationSubjects:
     def test_metadata_emits_subject_objects(self):
         meta = self._record_with_subjects(["Historical fiction", "Fiction in translation"]) \
             .metadata().model_dump(by_alias=True, exclude_none=True)
-        subs = meta.get("subject")
+        # The work's genre leads them (Fiction); the rest are its own.
+        subs = [s for s in meta.get("subject") if "scheme" not in s]
         assert isinstance(subs, list) and len(subs) == 2
         first = subs[0]
         assert first["name"] == "Historical fiction"
@@ -2851,7 +2913,7 @@ class TestLinkRels:
 
     def test_only_the_trending_carousel_carries_sort_popular(self, mock_single_record):
         data = client.get("/").json()
-        groups = data["groups"]
+        groups = _carousels(data)
         assert groups, "no carousels"
         trending = [g for g in groups if g["metadata"]["title"] == "Trending Books"]
         assert len(trending) == 1
@@ -2998,7 +3060,7 @@ class TestGenreAuthors:
         assert client.get("/genres/authors?genre=").status_code == 400
 
     def test_a_genre_with_no_authors_answers_none(self):
-        resp, _ = self._get("/genres/authors?genre=cookbooks", {"cookbooks": []})
+        resp, _ = self._get("/genres/authors?genre=cooking", {"cooking": []})
         assert resp.status_code == 200
         assert resp.json().get("navigation", []) == []
 

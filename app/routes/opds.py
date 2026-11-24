@@ -24,7 +24,10 @@ from pyopds2_openlibrary import (
     REL_SORT_POPULAR,
     author_photo_links,
     author_portrait_link,
+    browse_target,
+    category_navigation,
     featured_genre,
+    genre_query,
     fetch_author_info,
     fetch_genre_authors,
     interleave_genre_authors,
@@ -492,6 +495,8 @@ async def opds_search(
     work: Optional[str] = Query(default=None, description="TEMPORARY: a work, OL…W, answered as GET /works/{olid} would be, until the WAF admits /works/."),
     edition: Optional[str] = Query(default=None, description="TEMPORARY, with `work`: the edition, OL…M, the work leads with."),
     prefer_provider: Optional[str] = Query(default=None, description="A provider's name as Open Library spells it (e.g. 'standard_ebooks'): each work lists that provider's printing first, where it has one, and leads with it. Does not narrow the search; ask for the provider's books in `query` (ebook_provider:…). Omitted, standard_ebooks (none for audiobooks alone); empty, no provider."),
+    category: Optional[str] = Query(default=None, description="A browsing category's code, as the front page's navigation names it (properties.code, e.g. 'fantasy'): its books, titled with its name, in place of `query` and `title`. The page's navigation is All and the category's subcategories."),
+    subcategory: Optional[str] = Query(default=None, description="With `category`: one of its subcategories' codes (e.g. 'epic'), the books of that subcategory alone."),
     cache: CacheBackend = Depends(get_cache),
 ):
     if work is not None:
@@ -503,13 +508,35 @@ async def opds_search(
         return await opds_works(
             request, work, language=language, access=access, edition=edition, media_type=media_type, cache=cache,
         )
-    logger.info("GET /search query=%r limit=%s page=%s sort=%s mode=%s language=%s media_type=%s access=%s", query, limit, page, sort, mode, language, media_type, access)
+    logger.info("GET /search query=%r category=%s subcategory=%s limit=%s page=%s sort=%s mode=%s language=%s media_type=%s access=%s", query, category, subcategory, limit, page, sort, mode, language, media_type, access)
     base = _base_url(request)
     self_href = f"{base}/search?{request.url.query}" if request.url.query else f"{base}/search"
+    address = None
+    if category is not None:
+        # A browsing category is asked for by its codes: the catalogue's
+        # query and title, which it can change without a client's release.
+        target = browse_target(category, subcategory)
+        if target is None:
+            raise HTTPException(status_code=404, detail=f"Unknown category: {category}/{subcategory or ''}".rstrip("/"))
+        query = genre_query(target)
+        title = browse_target(category)["presentable_name"]
+        address = {"category": category, **({"subcategory": subcategory} if subcategory else {})}
     data = await _search_feed(
         base, self_href, query=query, limit=limit, page=page, sort=sort, mode=mode, title=title,
-        language=language, media_type=media_type, access=access, prefer_provider=prefer_provider, cache=cache,
+        language=language, media_type=media_type, access=access, prefer_provider=prefer_provider,
+        address=address, cache=cache,
     )
+    if address is not None:
+        # Its navigation is All and its subcategories, each keeping the
+        # page's order and filter, the one shown marked self. Added after
+        # the cache, so a page cached before it gains it too.
+        navigation = category_navigation(
+            f"{base}/search", category, subcategory, sort=sort, mode=canonical_mode(mode),
+            language=canonical_language(language), media_type=canonical_media_type(media_type),
+            access=access,
+        )
+        if navigation:
+            data = {**data, "navigation": [n.model_dump(exclude_none=True) for n in navigation]}
     return opds_response(data)
 
 
@@ -528,9 +555,12 @@ async def _search_feed(
     access: Optional[str],
     prefer_provider: Optional[str],
     cache: CacheBackend,
+    address: Optional[dict[str, str]] = None,
 ) -> dict:
     """A search's feed, as its data: the results of ``query`` under
-    ``self_href``, paged and faceted, cached by the whole of what was asked."""
+    ``self_href``, paged and faceted, cached by the whole of what was asked.
+    ``address`` is a browsing category's codes, which its facets keep in
+    place of the query and the title."""
     provider = get_provider(base)
     language = canonical_language(language)
     mode = canonical_mode(mode)
@@ -595,6 +625,7 @@ async def _search_feed(
                 media_type=media_type,
                 access=access,
                 language_counts=language_counts,
+                **({"address": address} if address else {}),
             ),
         )
         return catalog.model_dump()
