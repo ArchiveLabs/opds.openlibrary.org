@@ -783,19 +783,31 @@ AUTHOR_UPSTREAM_SLOTS = 8
 # How long a miss waits for a slot before it is answered 503, as a full pool is.
 AUTHOR_SLOT_WAIT_SECONDS = 10.0
 _author_slots = asyncio.Semaphore(AUTHOR_UPSTREAM_SLOTS)
+# /genres/authors has its own slots: the reader's onboarding asks it, and a
+# crawl of the author routes that holds their slots must not answer it 503.
+GENRE_AUTHORS_UPSTREAM_SLOTS = 8
+_genre_authors_slots = asyncio.Semaphore(GENRE_AUTHORS_UPSTREAM_SLOTS)
 
 
 @asynccontextmanager
-async def _author_slot():
+async def _upstream_slot(slots: asyncio.Semaphore, what: str):
     try:
-        await asyncio.wait_for(_author_slots.acquire(), AUTHOR_SLOT_WAIT_SECONDS)
+        await asyncio.wait_for(slots.acquire(), AUTHOR_SLOT_WAIT_SECONDS)
     except TimeoutError:
-        logger.warning("author upstream slots full; answering 503")
-        raise UpstreamBusy("Too many author pages being fetched; try again shortly") from None
+        logger.warning("%s upstream slots full; answering 503", what)
+        raise UpstreamBusy(f"Too many {what} being fetched; try again shortly") from None
     try:
         yield
     finally:
-        _author_slots.release()
+        slots.release()
+
+
+def _author_slot():
+    return _upstream_slot(_author_slots, "author pages")
+
+
+def _genre_authors_slot():
+    return _upstream_slot(_genre_authors_slots, "genre authors")
 
 
 def _all_books_title(author_name: Optional[str]) -> str:
@@ -877,7 +889,7 @@ async def opds_genre_authors(
         key = make_key("genre_authors", {"genre": code, "language": language})
 
         async def _fetch() -> dict:
-            async with _author_slot():
+            async with _genre_authors_slot():
                 authors = await asyncio.to_thread(
                     _call_upstream, fetch_genre_authors, subject=subject, language=language,
                 )

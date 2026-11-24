@@ -3078,6 +3078,23 @@ class TestGenreAuthors:
             resp = client.get("/genres/authors?genre=fantasy")
         assert resp.status_code >= 500
 
+    def test_a_crawl_that_holds_every_author_slot_does_not_stop_it(self, monkeypatch):
+        import asyncio
+        monkeypatch.setattr(opds_module, "_author_slots", asyncio.Semaphore(0))
+        monkeypatch.setattr(opds_module, "AUTHOR_SLOT_WAIT_SECONDS", 0.01)
+        resp, mock_fetch = self._get("/genres/authors?genre=fantasy", {"fantasy": self._authors("1", 2)})
+        assert resp.status_code == 200
+        assert mock_fetch.called
+
+    def test_a_miss_with_every_genre_authors_slot_held_is_503(self, monkeypatch):
+        import asyncio
+        monkeypatch.setattr(opds_module, "_genre_authors_slots", asyncio.Semaphore(0))
+        monkeypatch.setattr(opds_module, "AUTHOR_SLOT_WAIT_SECONDS", 0.01)
+        resp, mock_fetch = self._get("/genres/authors?genre=fantasy", {"fantasy": []})
+        assert resp.status_code == 503
+        assert resp.headers["Retry-After"] == "5"
+        assert not mock_fetch.called
+
 
 # ---------------------------------------------------------------------------
 # /authors/books
