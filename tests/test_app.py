@@ -191,7 +191,7 @@ class TestOpdsHome:
         interests = data["groups"][0]
         assert interests["metadata"]["title"] == "Reading interests"
         nav = interests["navigation"]
-        assert len(nav) == 25
+        assert len(nav) == 26
         assert all(n["rel"] == "https://openlibrary.org/opds/rel/reading-interest" for n in nav)
         true_crime = next(n for n in nav if n["title"] == "True crime")
         assert true_crime["properties"] == {"code": "true-crime", "icon": "interest-true-crime"}
@@ -1185,6 +1185,21 @@ class TestSearchCategory:
     def test_a_category_with_no_subcategories_has_no_navigation(self, mock_empty_search):
         data = client.get("/search?sort=trending&category=classics").json()
         assert not data.get("navigation")
+
+    def test_a_non_fiction_category_leaves_out_fiction_in_the_readers_languages(self, mock_empty_search):
+        from pyopds2_openlibrary import browse_target, genre_query
+        from pyopds2_openlibrary.browsing import NOT_FICTION
+        client.get("/search?sort=trending&category=history&language=en,fr")
+        kwargs = mock_empty_search.call_args.kwargs
+        assert kwargs["query"] == genre_query(browse_target("history"))
+        assert NOT_FICTION in kwargs["query"]
+        assert kwargs["language"] == "en,fr"
+
+    def test_humor_is_a_category_and_the_old_codes_are_gone(self, mock_empty_search):
+        data = client.get("/search?sort=trending&category=humor").json()
+        assert data["metadata"]["title"] == "Humor"
+        assert client.get("/search?category=arts").status_code == 200
+        assert client.get("/search?category=arts-and-culture").status_code == 404
 
     def test_an_unknown_code_is_404(self, mock_empty_search):
         assert client.get("/search?category=westerns").status_code == 404

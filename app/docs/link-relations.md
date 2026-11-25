@@ -131,7 +131,7 @@ answers 404 for an author with no photo rather than a blank image.
 
 ## Genres
 
-The front page's navigation is the catalogue's genres, its sixteen browsing
+The front page's navigation is the catalogue's genres, its seventeen browsing
 categories, one link each to the category's feed. Each link's `properties`
 say its `code` (`fantasy`), the category's own name, and the `icon` a
 client draws it with (`browse-fantasy`).
@@ -139,7 +139,9 @@ client draws it with (`browse-fantasy`).
 A category's feed is `/search?sort=trending&category=<code>`, and one of
 its subcategories' `/search?sort=trending&category=<code>&subcategory=<code>`.
 The catalogue makes the query from the codes, and titles both with the
-category's name. Their `navigation` is All (the whole category, marked
+category's name. A non-fiction category (History, Science and learning and
+the others) leaves out the books tagged as fiction, except in Poetry and
+Theater under Arts. Their `navigation` is All (the whole category, marked
 `all`) and the category's subcategories, the one shown marked `rel="self"`,
 each keeping the page's order, filter and languages. A category with no
 subcategories (Classics) has no navigation.
@@ -160,7 +162,7 @@ chosen; when the reader unchooses the one chosen, it opens this entry's
 `https://openlibrary.org/opds/rel/reading-interest`
 
 The front page's groups start with one titled Reading interests, whose
-`navigation` is the 25 interests a client asks a new reader to pick, each
+`navigation` is the 26 interests a client asks a new reader to pick, each
 marked with this relation. An interest leads to one category's feed, or to
 one subcategory's (True crime to Crime and thrillers' True crime). Its
 `properties` say its `code` (`true-crime`), what `genre/authors` takes, and
