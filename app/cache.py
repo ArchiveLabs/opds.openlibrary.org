@@ -38,6 +38,15 @@ TTL_LANG_OPTIONS_SECONDS    = 7 * 24 * 60 * 60   # 7 days
 # within a typical content-rotation cycle.
 TTL_LANG_COUNTS_SECONDS     = 7 * 24 * 60 * 60
 
+# How long an author's record and the language counts stay in the cache after
+# they are out of date. A reader gets the old value at once and a refresh
+# starts in the background, so a slow or failing Open Library (a 503 after
+# 9 s, a timeout after 10 s) never holds a page. Memcached reads an expiry
+# above 30 days as a Unix timestamp, and ``_jitter`` adds up to 10 %, so
+# keep these below 27 days.
+TTL_AUTHOR_INFO_STALE_SECONDS = 21 * 24 * 60 * 60
+TTL_LANG_COUNTS_STALE_SECONDS = 21 * 24 * 60 * 60
+
 # A search's results: two minutes fresh is long enough for the reader's own
 # repeats (Back to the results, page 2, the same term typed again) to be one
 # Solr query, and short enough that a borrow elsewhere shows up soon.

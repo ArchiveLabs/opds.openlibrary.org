@@ -1843,6 +1843,10 @@ class TestAuthorPage:
                 keys.append(key)
                 return await fetch()
 
+            async def cached_swr(self, key, fresh_ttl, stale_ttl, fetch, is_valid=None):
+                keys.append(key)
+                return await fetch()
+
         fastapi_app.dependency_overrides[get_cache] = RecordingCache
         self._get("/authors/OL31353A")
         self._get("/authors/OL31353A/books")
@@ -1850,7 +1854,25 @@ class TestAuthorPage:
         catalog_keys = [k for k in keys if k.startswith("opds:author_catalog:")]
         assert len(set(catalog_keys)) == 2
         assert sum(k.startswith("opds:author_page:") for k in keys) == 1
-        assert any(k.startswith("opds:author_info:") for k in keys)
+        assert any(k.startswith("opds:author_info_swr:") for k in keys)
+
+    @pytest.mark.parametrize("path", ["/authors/OL31353A", "/authors/OL31353A/books"])
+    def test_the_info_is_kept_stale_and_never_when_the_fetch_failed(self, path):
+        from app import cache as cache_module
+        calls = {}
+
+        class SwrCache(NullCacheBackend):
+            async def cached_swr(self, key, fresh_ttl, stale_ttl, fetch, is_valid=None):
+                calls[key] = (fresh_ttl, stale_ttl, is_valid)
+                return await fetch()
+
+        fastapi_app.dependency_overrides[get_cache] = SwrCache
+        self._get(path)
+        [(fresh, stale, is_valid)] = [v for k, v in calls.items() if k.startswith("opds:author_info_swr:")]
+        assert fresh == cache_module.TTL_AUTHOR_INFO_SECONDS
+        assert stale == cache_module.TTL_AUTHOR_INFO_STALE_SECONDS
+        assert not is_valid(_author_info(None, None)._asdict())
+        assert is_valid(_author_info("Ursula K. Le Guin", None)._asdict())
 
 
 class TestFetchAuthorBio:
@@ -2400,6 +2422,30 @@ class TestLanguageFacetCounts:
             ]
             counts = OpenLibraryDataProvider.fetch_language_counts()
         assert counts == {"en": 123, "fr": 45, "es": 7}
+
+    def test_counts_are_kept_stale_and_never_when_the_fetch_failed(self, mock_empty_search):
+        from app import cache as cache_module
+        calls = {}
+
+        class SwrCache(NullCacheBackend):
+            async def cached_swr(self, key, fresh_ttl, stale_ttl, fetch, is_valid=None):
+                calls[key] = (fresh_ttl, stale_ttl, is_valid)
+                return await fetch()
+
+        fastapi_app.dependency_overrides[get_cache] = SwrCache
+        client.get("/search?query=dune")
+        [(fresh, stale, is_valid)] = [v for k, v in calls.items() if k.startswith("opds:global_lang_counts_swr:")]
+        assert fresh == cache_module.TTL_LANG_COUNTS_SECONDS
+        assert stale == cache_module.TTL_LANG_COUNTS_STALE_SECONDS
+        assert not is_valid({"counts": {}})
+        assert is_valid({"counts": {"en": 5}})
+
+    def test_stale_ttls_stay_below_memcacheds_absolute_expiry(self):
+        """Memcached reads an expiry above 30 days as a Unix timestamp, and
+        the jitter adds up to 10 %."""
+        from app import cache as cache_module
+        for ttl in (cache_module.TTL_AUTHOR_INFO_STALE_SECONDS, cache_module.TTL_LANG_COUNTS_STALE_SECONDS):
+            assert ttl * 1.1 < 30 * 24 * 60 * 60
 
     def test_fetch_language_counts_returns_none_on_error(self):
         with patch(LANG_COUNTS_PATCH_TARGET, _REAL_FETCH_LANG_COUNTS), \

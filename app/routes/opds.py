@@ -55,6 +55,7 @@ from app.cache import (
     CacheBackend,
     LANG_OPTIONS_KEY,
     TTL_AUTHOR_INFO_SECONDS,
+    TTL_AUTHOR_INFO_STALE_SECONDS,
     TTL_GENRE_AUTHORS_SECONDS,
     TTL_AUTHOR_CATALOG_SECONDS,
     TTL_BOOK_SECONDS,
@@ -62,6 +63,7 @@ from app.cache import (
     TTL_HOME_DEFAULT_STALE_SECONDS,
     TTL_HOME_NONDEFAULT_SECONDS,
     TTL_LANG_COUNTS_SECONDS,
+    TTL_LANG_COUNTS_STALE_SECONDS,
     TTL_LANG_OPTIONS_SECONDS,
     TTL_SEARCH_SECONDS,
     TTL_SEARCH_STALE_SECONDS,
@@ -302,7 +304,16 @@ def _safe_fetch_language_counts(**kwargs) -> dict:
 # ``languages.json`` payload per unique query. This turns a near-guaranteed
 # per-query cache miss (a serial ~0.7-1.5s tax in front of every search) into a
 # near-guaranteed hit.
-GLOBAL_LANG_COUNTS_KEY = make_key("global_lang_counts", {})
+#
+# The entry is stale-while-revalidate, so an out-of-date entry never holds a
+# search, and a failed fetch is not stored. The key name changed with the
+# entry's shape (the ``swr`` suffix): an older worker reads only its own key.
+GLOBAL_LANG_COUNTS_KEY = make_key("global_lang_counts_swr", {})
+
+
+def _has_language_counts(payload: dict) -> bool:
+    """A fetch that failed gives no counts: never store it."""
+    return bool(payload.get("counts"))
 
 
 async def _cached_language_counts(cache: CacheBackend) -> Optional[dict]:
@@ -315,10 +326,33 @@ async def _cached_language_counts(cache: CacheBackend) -> Optional[dict]:
         counts = await asyncio.to_thread(_safe_fetch_language_counts)
         return {"counts": counts or {}}
 
-    payload = await cache.cached(
-        GLOBAL_LANG_COUNTS_KEY, TTL_LANG_COUNTS_SECONDS, _fetch,
+    payload = await cache.cached_swr(
+        GLOBAL_LANG_COUNTS_KEY, TTL_LANG_COUNTS_SECONDS, TTL_LANG_COUNTS_STALE_SECONDS,
+        _fetch, is_valid=_has_language_counts,
     )
     return payload.get("counts") or None
+
+
+def _has_author_name(info: dict) -> bool:
+    """``fetch_author_info`` gives an all-``None`` record when the fetch
+    fails, and every author record has a name: store only a named one."""
+    return info.get("name") is not None
+
+
+async def _cached_author_info(cache: CacheBackend, olid: str) -> dict:
+    """The author's record (``AuthorInfo`` as a dict), shared by the author
+    page and the feed of their books. Stale-while-revalidate, so an
+    out-of-date record never holds a page; a failed fetch is not stored.
+    The key name changed with the entry's shape (the ``swr`` suffix)."""
+    async def _fetch() -> dict:
+        info = await asyncio.to_thread(fetch_author_info, olid)
+        return info._asdict()
+
+    return await cache.cached_swr(
+        make_key("author_info_swr", {"olid": olid}),
+        TTL_AUTHOR_INFO_SECONDS, TTL_AUTHOR_INFO_STALE_SECONDS,
+        _fetch, is_valid=_has_author_name,
+    )
 
 
 try:
@@ -1056,16 +1090,11 @@ async def opds_authors(
     # work has one, as a search's do.
     prefer_provider = canonical_provider(default_provider(None, media_type))
 
-    info_key = make_key("author_info", {"olid": olid})
     page_key = make_key("author_page", {
         "base": base, "olid": olid, "mode": mode,
         "language": language, "media_type": media_type, "access": access,
         "prefer_provider": prefer_provider,
     })
-
-    async def _fetch_info() -> dict:
-        info = await asyncio.to_thread(fetch_author_info, olid)
-        return info._asdict()
 
     def _fetch_popular():
         # An enhancement: its failure costs the carousel, not the page.
@@ -1089,7 +1118,7 @@ async def opds_authors(
     async def _fetch_page() -> dict:
         async with _author_slot():
             info_data, popular_response = await asyncio.gather(
-                cache.cached(info_key, TTL_AUTHOR_INFO_SECONDS, _fetch_info),
+                _cached_author_info(cache, olid),
                 asyncio.to_thread(_fetch_popular),
             )
         info = AuthorInfo(**info_data)
@@ -1180,21 +1209,16 @@ async def opds_author_books(
     # as on the author's page and in a search.
     prefer_provider = canonical_provider(default_provider(None, media_type))
 
-    info_key = make_key("author_info", {"olid": olid})
     catalog_key = make_key("author_catalog", {
         "base": base, "olid": olid, "page": page, "limit": limit, "mode": mode,
         "language": language, "media_type": media_type, "access": access,
         "sort": sort, "prefer_provider": prefer_provider,
     })
 
-    async def _fetch_info() -> dict:
-        info = await asyncio.to_thread(fetch_author_info, olid)
-        return info._asdict()
-
     async def _fetch_catalog() -> dict:
         async with _author_slot():
             info_data, search_response = await asyncio.gather(
-                cache.cached(info_key, TTL_AUTHOR_INFO_SECONDS, _fetch_info),
+                _cached_author_info(cache, olid),
                 asyncio.to_thread(
                     _search, provider,
                     query=f"author_key:{olid}",
