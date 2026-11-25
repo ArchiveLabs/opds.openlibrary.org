@@ -3156,6 +3156,27 @@ class TestGenreAuthors:
         assert resp.status_code == 200
         assert mock_fetch.called
 
+    def test_the_route_reads_what_the_warmer_wrote(self):
+        import asyncio
+        from pyopds2_openlibrary import READING_INTERESTS
+
+        class ReadingStore(StoreCacheBackend):
+            async def cached(self, key, ttl, fetch, is_valid=None):
+                if key not in self.store:
+                    self.store[key] = await fetch()
+                return self.store[key]
+
+        store = ReadingStore()
+        code = READING_INTERESTS[0]["code"]
+        by_genre = {s["code"]: self._authors("1", 2) for s in READING_INTERESTS}
+        with patch(FETCH_GENRE_AUTHORS_PATCH_TARGET, side_effect=lambda subject, language=None: by_genre[subject["code"]]):
+            asyncio.run(opds_module.warm_genre_authors(store))
+        fastapi_app.dependency_overrides[get_cache] = lambda: store
+        resp, mock_fetch = self._get(f"/genres/authors?genre={code}&language=en", {})
+        assert resp.status_code == 200
+        assert not mock_fetch.called
+        assert [n["title"] for n in resp.json()["navigation"]] == ["10", "11"]
+
     def test_a_miss_with_every_genre_authors_slot_held_is_503(self, monkeypatch):
         import asyncio
         monkeypatch.setattr(opds_module, "_genre_authors_slots", asyncio.Semaphore(0))
@@ -3164,6 +3185,65 @@ class TestGenreAuthors:
         assert resp.status_code == 503
         assert resp.headers["Retry-After"] == "5"
         assert not mock_fetch.called
+
+
+class TestGenreAuthorsWarmer:
+    @staticmethod
+    def _pass(store, fail=()):
+        import asyncio
+        asked: list[tuple[str, str | None]] = []
+
+        def fake(subject, language=None):
+            asked.append((subject["code"], language))
+            if subject["code"] in fail:
+                raise RuntimeError("upstream down")
+            return []
+
+        with patch(FETCH_GENRE_AUTHORS_PATCH_TARGET, side_effect=fake):
+            fetched = asyncio.run(opds_module.warm_genre_authors(store))
+        return fetched, asked
+
+    def test_a_pass_fetches_each_reading_interest_in_english(self):
+        from pyopds2_openlibrary import READING_INTERESTS
+        store = StoreCacheBackend()
+        fetched, asked = self._pass(store)
+        assert fetched == len(READING_INTERESTS)
+        assert asked == [(s["code"], "en") for s in READING_INTERESTS]
+        assert all(opds_module._genre_authors_key(s["code"], "en") in store.store for s in READING_INTERESTS)
+
+    def test_a_fresh_entry_is_not_fetched_again(self):
+        store = StoreCacheBackend()
+        self._pass(store)
+        assert self._pass(store) == (0, [])
+
+    def test_an_old_entry_is_fetched_again_before_it_expires(self, monkeypatch):
+        import time
+        from app import cache as cache_module
+        from pyopds2_openlibrary import READING_INTERESTS
+        assert opds_module.GENRE_AUTHORS_WARM_AGE_SECONDS + opds_module.GENRE_AUTHORS_WARM_INTERVAL_SECONDS \
+            < cache_module.TTL_GENRE_AUTHORS_SECONDS
+        store = StoreCacheBackend()
+        self._pass(store)
+        later = time.time() + opds_module.GENRE_AUTHORS_WARM_AGE_SECONDS + 1
+        monkeypatch.setattr(opds_module.time, "time", lambda: later)
+        fetched, _ = self._pass(store)
+        assert fetched == len(READING_INTERESTS)
+
+    def test_an_entry_the_route_wrote_without_a_time_is_fetched_again(self):
+        from pyopds2_openlibrary import READING_INTERESTS
+        store = StoreCacheBackend()
+        code = READING_INTERESTS[0]["code"]
+        self._pass(store)
+        store.store[opds_module._genre_authors_key(code, "en")] = {"authors": []}
+        assert self._pass(store) == (1, [(code, "en")])
+
+    def test_a_genre_that_fails_is_tried_on_the_next_pass(self):
+        from pyopds2_openlibrary import READING_INTERESTS
+        store = StoreCacheBackend()
+        code = READING_INTERESTS[0]["code"]
+        fetched, _ = self._pass(store, fail={code})
+        assert fetched == len(READING_INTERESTS) - 1
+        assert self._pass(store) == (1, [(code, "en")])
 
 
 # ---------------------------------------------------------------------------

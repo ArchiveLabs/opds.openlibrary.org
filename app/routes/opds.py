@@ -31,6 +31,7 @@ from pyopds2_openlibrary import (
     fetch_author_info,
     fetch_genre_authors,
     interleave_genre_authors,
+    READING_INTERESTS,
 )
 
 import pyopds2_openlibrary as _ol_module
@@ -894,6 +895,68 @@ _FILTER_DOCS = {
 GENRE_AUTHORS_LIMIT = 12
 
 
+def _genre_authors_key(code: str, language: Optional[str]) -> str:
+    return make_key("genre_authors", {"genre": code, "language": language})
+
+
+async def _fetch_genre_authors_entry(subject: dict, language: Optional[str]) -> dict:
+    """One genre's authors as the cache keeps them, with the time they were
+    fetched (``at``), which tells the warmer how old an entry is."""
+    async with _genre_authors_slot():
+        authors = await asyncio.to_thread(
+            _call_upstream, fetch_genre_authors, subject=subject, language=language,
+        )
+    return {"authors": [a._asdict() for a in authors], "at": time.time()}
+
+
+# The warmer keeps the authors of each reading interest in these languages in
+# the cache, so the reader's onboarding never waits on Open Library. English
+# only for now: the app is not localised, and the onboarding comes before a
+# reader can choose more languages.
+GENRE_AUTHORS_WARM_LANGUAGES: tuple[str, ...] = ("en",)
+# A pass every hour fetches the entries that are missing or older than this.
+# Under TTL_GENRE_AUTHORS_SECONDS, so a warmed entry is fetched again before
+# it expires.
+GENRE_AUTHORS_WARM_AGE_SECONDS = 20 * 60 * 60
+GENRE_AUTHORS_WARM_INTERVAL_SECONDS = 60 * 60
+
+
+async def warm_genre_authors(cache: CacheBackend) -> int:
+    """One pass of the warmer: each reading interest in each warmed language,
+    one after another, fetched if its entry is missing or old. Returns how
+    many it fetched. A genre that fails is logged and tried again on the
+    next pass."""
+    now = time.time()
+    fetched = 0
+    for language in GENRE_AUTHORS_WARM_LANGUAGES:
+        for subject in READING_INTERESTS:
+            key = _genre_authors_key(subject["code"], language)
+            entry = cache.get(key)
+            if entry is not None and now - entry.get("at", 0) < GENRE_AUTHORS_WARM_AGE_SECONDS:
+                continue
+            try:
+                data = await _fetch_genre_authors_entry(subject, language)
+            except Exception as exc:
+                logger.warning("genre authors warmer: %s (%s) failed: %s", subject["code"], language, exc)
+                continue
+            cache.set(key, data, TTL_GENRE_AUTHORS_SECONDS)
+            fetched += 1
+    return fetched
+
+
+async def genre_authors_warmer(cache: CacheBackend) -> None:
+    """Keeps the onboarding's authors in the cache: a pass at startup, then
+    every hour. One worker runs each pass."""
+    while True:
+        try:
+            if cache.claim("genre_authors_warm", GENRE_AUTHORS_WARM_INTERVAL_SECONDS - 30):
+                fetched = await warm_genre_authors(cache)
+                logger.info("genre authors warmer fetched %d genres", fetched)
+        except Exception as exc:
+            logger.warning("genre authors warmer pass failed: %s", exc)
+        await asyncio.sleep(GENRE_AUTHORS_WARM_INTERVAL_SECONDS)
+
+
 @router.get("/genres/authors", summary="OPDS 2.0 feed of the authors a genre's readers read")
 async def opds_genre_authors(
     request: Request,
@@ -920,14 +983,10 @@ async def opds_genre_authors(
         raise HTTPException(status_code=400, detail=f"Unknown genre: {', '.join(unknown) or genre!r}")
 
     async def _one(code: str, subject: dict) -> list[GenreAuthor]:
-        key = make_key("genre_authors", {"genre": code, "language": language})
+        key = _genre_authors_key(code, language)
 
         async def _fetch() -> dict:
-            async with _genre_authors_slot():
-                authors = await asyncio.to_thread(
-                    _call_upstream, fetch_genre_authors, subject=subject, language=language,
-                )
-            return {"authors": [a._asdict() for a in authors]}
+            return await _fetch_genre_authors_entry(subject, language)
 
         data = await cache.cached(key, TTL_GENRE_AUTHORS_SECONDS, _fetch)
         return [GenreAuthor(**a) for a in data["authors"]]
