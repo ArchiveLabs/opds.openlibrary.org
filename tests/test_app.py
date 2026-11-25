@@ -1155,7 +1155,7 @@ class TestSearchCategory:
         data = client.get("/search?sort=trending&category=fantasy&language=en").json()
         nav = data["navigation"]
         assert [n["title"] for n in nav] == ["All", "Epic", "Urban", "Historical", "Romance"]
-        assert nav[0]["rel"] == "self"
+        assert nav[0]["rel"] == ["self", "https://openlibrary.org/opds/rel/all"]
         assert all("rel" not in n for n in nav[1:])
         assert nav[1]["href"] == "http://testserver/search?sort=trending&category=fantasy&subcategory=epic&language=en"
 
@@ -1164,7 +1164,9 @@ class TestSearchCategory:
         data = client.get("/search?sort=trending&category=fantasy&subcategory=epic").json()
         assert mock_empty_search.call_args.kwargs["query"] == genre_query(browse_target("fantasy", "epic"))
         assert data["metadata"]["title"] == "Fantasy"
-        assert [n.get("rel") for n in data["navigation"]] == [None, "self", None, None, None]
+        assert [n.get("rel") for n in data["navigation"]] == [
+            "https://openlibrary.org/opds/rel/all", "self", None, None, None,
+        ]
 
     def test_a_title_given_is_kept_and_its_facets_keep_it(self, mock_empty_search):
         data = client.get("/search?sort=trending&category=fantasy&title=Similar+to+Dune").json()
@@ -3021,6 +3023,13 @@ class TestRelRoute:
         r = client.get("/rel/authors/books")
         assert r.status_code == 200
         assert 'id="authors-books"' in r.text
+
+    def test_the_all_rel_resolves(self):
+        from pyopds2_openlibrary import REL_ALL
+
+        r = client.get(REL_ALL.removeprefix("https://openlibrary.org/opds"))
+        assert r.status_code == 200
+        assert 'id="all"' in r.text
 
     def test_the_genre_scheme_resolves_too(self):
         from pyopds2_openlibrary import SCHEME_GENRE

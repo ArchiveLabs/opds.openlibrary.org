@@ -139,10 +139,21 @@ client draws it with (`browse-fantasy`).
 A category's feed is `/search?sort=trending&category=<code>`, and one of
 its subcategories' `/search?sort=trending&category=<code>&subcategory=<code>`.
 The catalogue makes the query from the codes, and titles both with the
-category's name. Their `navigation` is All (the whole category) and the
-category's subcategories, the one shown marked `rel="self"`, each keeping
-the page's order, filter and languages. A category with no subcategories
-(Classics) has no navigation.
+category's name. Their `navigation` is All (the whole category, marked
+`all`) and the category's subcategories, the one shown marked `rel="self"`,
+each keeping the page's order, filter and languages. A category with no
+subcategories (Classics) has no navigation.
+
+### all
+
+`https://openlibrary.org/opds/rel/all`
+
+The navigation entry that is the whole of what the other entries narrow: a
+category's All, beside its subcategories. On the category's own feed it is
+also `self`, so its `rel` is `["self", "https://openlibrary.org/opds/rel/all"]`.
+A client may leave this entry out and draw the others as choices with none
+chosen; when the reader unchooses the one chosen, it opens this entry's
+`href`.
 
 ### reading-interest
 
