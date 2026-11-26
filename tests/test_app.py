@@ -195,7 +195,7 @@ class TestOpdsHome:
         assert all(n["rel"] == "https://openlibrary.org/opds/rel/reading-interest" for n in nav)
         true_crime = next(n for n in nav if n["title"] == "True crime")
         assert true_crime["properties"] == {"code": "true-crime", "icon": "interest-true-crime"}
-        assert "/search?sort=trending&category=crime-and-thrillers&subcategory=true-crime" in true_crime["href"]
+        assert "/search?sort=trending&interest=true-crime" in true_crime["href"]
 
     def test_page2_groups(self, mock_single_record):
         """Page 2 returns the next batch of groups."""
@@ -1204,6 +1204,37 @@ class TestSearchCategory:
     def test_an_unknown_code_is_404(self, mock_empty_search):
         assert client.get("/search?category=westerns").status_code == 404
         assert client.get("/search?category=fantasy&subcategory=westerns").status_code == 404
+        assert not mock_empty_search.called
+
+
+class TestSearchInterest:
+    """A reading interest is asked for by its own code: its books, titled with
+    its name, and no navigation, where its category's page has All and the
+    subcategories."""
+
+    def test_the_interest_is_searched_and_titled(self, mock_empty_search):
+        from pyopds2_openlibrary import browse_target, genre_query
+        data = client.get("/search?sort=trending&interest=crime").json()
+        kwargs = mock_empty_search.call_args.kwargs
+        assert kwargs["query"] == genre_query(browse_target("crime-and-thrillers", "crime"))
+        assert data["metadata"]["title"] == "Crime"
+
+    def test_it_has_no_navigation(self, mock_empty_search):
+        assert not client.get("/search?sort=trending&interest=crime").json().get("navigation")
+        # A whole category as an interest too: Fantasy has no pills either.
+        assert not client.get("/search?sort=trending&interest=fantasy").json().get("navigation")
+
+    def test_the_facets_keep_the_code_and_a_title_given(self, mock_empty_search):
+        data = client.get("/search?sort=trending&interest=crime&title=Trending+in+Crime").json()
+        assert data["metadata"]["title"] == "Trending in Crime"
+        for group in data["facets"]:
+            for link in group["links"]:
+                assert "interest=crime&title=Trending+in+Crime" in link["href"]
+                assert "query=" not in link["href"] and "category=" not in link["href"]
+
+    def test_an_unknown_code_is_404(self, mock_empty_search):
+        assert client.get("/search?interest=westerns").status_code == 404
+        assert client.get("/search?interest=action-and-adventure").status_code == 404
         assert not mock_empty_search.called
 
 

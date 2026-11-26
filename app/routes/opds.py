@@ -31,6 +31,7 @@ from pyopds2_openlibrary import (
     fetch_author_info,
     fetch_genre_authors,
     interleave_genre_authors,
+    reading_interest,
     READING_INTERESTS,
 )
 
@@ -532,6 +533,7 @@ async def opds_search(
     prefer_provider: Optional[str] = Query(default=None, description="A provider's name as Open Library spells it (e.g. 'standard_ebooks'): each work lists that provider's printing first, where it has one, and leads with it. Does not narrow the search; ask for the provider's books in `query` (ebook_provider:…). Omitted, standard_ebooks (none for audiobooks alone); empty, no provider."),
     category: Optional[str] = Query(default=None, description="A browsing category's code, as the front page's navigation names it (properties.code, e.g. 'fantasy'): its books in place of `query`, titled with its name unless `title` is given. The page's navigation is All and the category's subcategories."),
     subcategory: Optional[str] = Query(default=None, description="With `category`: one of its subcategories' codes (e.g. 'epic'), the books of that subcategory alone."),
+    interest: Optional[str] = Query(default=None, description="A reading interest's code, as the front page's Reading interests group names it (properties.code, e.g. 'true-crime'): its books in place of `query`, titled with its name unless `title` is given. The page has no navigation: an interest is one category or one subcategory, with nothing to choose under it."),
     cache: CacheBackend = Depends(get_cache),
 ):
     if work is not None:
@@ -543,7 +545,7 @@ async def opds_search(
         return await opds_works(
             request, work, language=language, access=access, edition=edition, media_type=media_type, cache=cache,
         )
-    logger.info("GET /search query=%r category=%s subcategory=%s limit=%s page=%s sort=%s mode=%s language=%s media_type=%s access=%s", query, category, subcategory, limit, page, sort, mode, language, media_type, access)
+    logger.info("GET /search query=%r category=%s subcategory=%s interest=%s limit=%s page=%s sort=%s mode=%s language=%s media_type=%s access=%s", query, category, subcategory, interest, limit, page, sort, mode, language, media_type, access)
     base = _base_url(request)
     self_href = f"{base}/search?{request.url.query}" if request.url.query else f"{base}/search"
     address = None
@@ -563,12 +565,22 @@ async def opds_search(
             **({"title": title} if title else {}),
         }
         title = title or browse_target(category)["presentable_name"]
+    elif interest is not None:
+        # A reading interest is asked for by its code, as a category is,
+        # but its page is its books alone: a client's shelf of it ("Trending
+        # in Crime") opened whole, with no category's All and subcategories.
+        found = reading_interest(interest)
+        if found is None:
+            raise HTTPException(status_code=404, detail=f"Unknown interest: {interest}")
+        query = genre_query(found)
+        address = {"interest": interest, **({"title": title} if title else {})}
+        title = title or found["presentable_name"]
     data = await _search_feed(
         base, self_href, query=query, limit=limit, page=page, sort=sort, mode=mode, title=title,
         language=language, media_type=media_type, access=access, prefer_provider=prefer_provider,
         address=address, cache=cache,
     )
-    if address is not None:
+    if category is not None:
         # Its navigation is All and its subcategories, each keeping the
         # page's order and filter, the one shown marked self. Added after
         # the cache, so a page cached before it gains it too.
@@ -601,7 +613,7 @@ async def _search_feed(
 ) -> dict:
     """A search's feed, as its data: the results of ``query`` under
     ``self_href``, paged and faceted, cached by the whole of what was asked.
-    ``address`` is a browsing category's codes, which its facets keep in
+    ``address`` is a browsing category's codes or a reading interest's, which its facets keep in
     place of the query and the title."""
     provider = get_provider(base)
     language = canonical_language(language)
