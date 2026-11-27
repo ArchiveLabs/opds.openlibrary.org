@@ -194,7 +194,8 @@ On the front page, a templated link to the books of some authors together:
 ten author keys (`OL23919A`), comma-separated, `language` the reader's
 languages as everywhere else, `limit` how many books a page, and `title`
 the feed's title. It answers a feed of their books that can be had, the
-most read of late first (`sort=trending`), paged with `rel="next"` and
+most read first, the number of editions breaking a tie
+(`sort=readinglog,editions`), paged with `rel="next"` and
 faceted as a search is. The keys are a set: their order does not change
 the feed. What a client shows from the authors a reader follows.
 
@@ -204,7 +205,7 @@ A publication's `metadata.subject` is a list of subject objects
 ([Readium Web Publication Manifest](https://readium.org/webpub-manifest/contexts/default/#subjects)),
 each with a `name` and a link to the feed of books under it. Open Library's
 subjects are free text from the catalogue record and carry no `scheme`.
-One is not.
+Two are not.
 
 ### genre
 
@@ -217,6 +218,19 @@ subjects name. It comes first in the list, its `code` is the genre's code
 work's "Popular in" related feed points at. A work in no genre has no such
 subject. Not a link relation, but coined here all the same, so that the
 scheme a client finds can be opened.
+
+### interest
+
+`https://openlibrary.org/opds/rel/interest`
+
+The subject whose `scheme` is this URL is the reading interest the work
+counts for: the most specific of the front page's Reading interests that
+its subjects match, an interest that is a subcategory before one that is a
+whole category (a fantasy romance is Fantasy romance, not Fantasy or
+Romance). It comes after the genre, its `code` is the interest's code
+(`fantasy-romance`), and its link is the interest's feed. A work in no
+interest has no such subject. What a client counts a reader's library by,
+in the words of the interests it asks them to pick.
 
 ## Link properties
 
