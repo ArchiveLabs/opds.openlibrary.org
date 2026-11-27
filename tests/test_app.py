@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 from unittest.mock import MagicMock, patch
-from urllib.parse import unquote_plus, urlencode
+from urllib.parse import parse_qs, unquote_plus, urlencode, urlsplit
 
 import httpx
 import pytest
@@ -1231,6 +1231,26 @@ class TestSearchInterest:
             for link in group["links"]:
                 assert "interest=crime&title=Trending+in+Crime" in link["href"]
                 assert "query=" not in link["href"] and "category=" not in link["href"]
+
+    def test_a_query_beside_it_narrows_it_and_the_facets_keep_both(self, mock_empty_search):
+        from pyopds2_openlibrary import genre_query, reading_interest
+        narrowing = 'publisher:"Standard Ebooks"'
+        data = client.get(
+            "/search?" + urlencode({"sort": "rating", "interest": "fantasy", "query": narrowing, "title": "Classic fantasy"})
+        ).json()
+        kwargs = mock_empty_search.call_args.kwargs
+        assert kwargs["query"] == f"({genre_query(reading_interest('fantasy'))}) AND ({narrowing})"
+        assert data["metadata"]["title"] == "Classic fantasy"
+        for group in data["facets"]:
+            for link in group["links"]:
+                query = parse_qs(urlsplit(link["href"]).query)
+                assert query["interest"] == ["fantasy"]
+                assert query["query"] == [narrowing]
+
+    def test_without_a_query_nothing_narrows_it(self, mock_empty_search):
+        from pyopds2_openlibrary import genre_query, reading_interest
+        client.get("/search?interest=fantasy")
+        assert mock_empty_search.call_args.kwargs["query"] == genre_query(reading_interest("fantasy"))
 
     def test_an_unknown_code_is_404(self, mock_empty_search):
         assert client.get("/search?interest=westerns").status_code == 404

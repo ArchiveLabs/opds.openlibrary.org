@@ -531,9 +531,9 @@ async def opds_search(
     work: Optional[str] = Query(default=None, description="TEMPORARY: a work, OL…W, answered as GET /works/{olid} would be, until the WAF admits /works/."),
     edition: Optional[str] = Query(default=None, description="TEMPORARY, with `work`: the edition, OL…M, the work leads with."),
     prefer_provider: Optional[str] = Query(default=None, description="A provider's name as Open Library spells it (e.g. 'standard_ebooks'): each work lists that provider's printing first, where it has one, and leads with it. Does not narrow the search; ask for the provider's books in `query` (ebook_provider:…). Omitted, standard_ebooks (none for audiobooks alone); empty, no provider."),
-    category: Optional[str] = Query(default=None, description="A browsing category's code, as the front page's navigation names it (properties.code, e.g. 'fantasy'): its books in place of `query`, titled with its name unless `title` is given. The page's navigation is All and the category's subcategories."),
+    category: Optional[str] = Query(default=None, description="A browsing category's code, as the front page's navigation names it (properties.code, e.g. 'fantasy'): its books, narrowed by `query` where one is given, titled with its name unless `title` is given. The page's navigation is All and the category's subcategories."),
     subcategory: Optional[str] = Query(default=None, description="With `category`: one of its subcategories' codes (e.g. 'epic'), the books of that subcategory alone."),
-    interest: Optional[str] = Query(default=None, description="A reading interest's code, as the front page's Reading interests group names it (properties.code, e.g. 'true-crime'): its books in place of `query`, titled with its name unless `title` is given. The page has no navigation: an interest is one category or one subcategory, with nothing to choose under it."),
+    interest: Optional[str] = Query(default=None, description="A reading interest's code, as the front page's Reading interests group names it (properties.code, e.g. 'true-crime'): its books, narrowed by `query` where one is given, titled with its name unless `title` is given. The page has no navigation: an interest is one category or one subcategory, with nothing to choose under it."),
     cache: CacheBackend = Depends(get_cache),
 ):
     if work is not None:
@@ -549,19 +549,24 @@ async def opds_search(
     base = _base_url(request)
     self_href = f"{base}/search?{request.url.query}" if request.url.query else f"{base}/search"
     address = None
+    # A query asked for beside a category or an interest narrows its books
+    # (a client's "Classic fantasy": Standard Ebooks' books in Fantasy), and
+    # its facets keep it with the codes. The default query narrows nothing.
+    narrowing = query if "query" in request.query_params else None
     if category is not None:
         # A browsing category is asked for by its codes: the catalogue's
         # query and title, which it can change without a client's release.
         target = browse_target(category, subcategory)
         if target is None:
             raise HTTPException(status_code=404, detail=f"Unknown category: {category}/{subcategory or ''}".rstrip("/"))
-        query = genre_query(target)
+        query = _narrowed(genre_query(target), narrowing)
         # Titled with the category's name, unless the link names a title
         # of its own (a client's shelf of the category), which its facets
         # then keep with the codes.
         address = {
             "category": category,
             **({"subcategory": subcategory} if subcategory else {}),
+            **({"query": narrowing} if narrowing else {}),
             **({"title": title} if title else {}),
         }
         title = title or browse_target(category)["presentable_name"]
@@ -572,8 +577,12 @@ async def opds_search(
         found = reading_interest(interest)
         if found is None:
             raise HTTPException(status_code=404, detail=f"Unknown interest: {interest}")
-        query = genre_query(found)
-        address = {"interest": interest, **({"title": title} if title else {})}
+        query = _narrowed(genre_query(found), narrowing)
+        address = {
+            "interest": interest,
+            **({"query": narrowing} if narrowing else {}),
+            **({"title": title} if title else {}),
+        }
         title = title or found["presentable_name"]
     data = await _search_feed(
         base, self_href, query=query, limit=limit, page=page, sort=sort, mode=mode, title=title,
@@ -592,6 +601,12 @@ async def opds_search(
         if navigation:
             data = {**data, "navigation": [n.model_dump(exclude_none=True) for n in navigation]}
     return opds_response(data)
+
+
+def _narrowed(query: str, narrowing: Optional[str]) -> str:
+    """A category's or an interest's query, and the one a client asked for
+    beside it, both to hold."""
+    return f"({query}) AND ({narrowing})" if narrowing else query
 
 
 async def _search_feed(
