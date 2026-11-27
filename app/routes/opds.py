@@ -1059,7 +1059,9 @@ async def opds_genre_authors(
 # the authors a reader follows, and the Solr query stays short.
 AUTHORS_BOOKS_MAX = 10
 AUTHORS_BOOKS_LIMIT = 25
-AUTHORS_BOOKS_SORT = "trending"
+# The most read first, the number of editions breaking a tie: what a client
+# calls popular. A client shows one book of each author in turn from it.
+AUTHORS_BOOKS_SORT = "readinglog,editions"
 _AUTHOR_KEY = re.compile(r"OL[0-9]+A")
 
 
@@ -1114,8 +1116,7 @@ async def opds_authors_books(
     title: Optional[str] = Query(default=None, max_length=200, description="The feed's title, e.g. the heading of the shelf it was opened from."),
     cache: CacheBackend = Depends(get_cache),
 ):
-    """The books of the given authors together, the most read of late
-    first: what a client shows from the authors a reader follows. The front
+    """The books of the given authors together, the most read first: what a client shows from the authors a reader follows. The front
     page links it by a template (``REL_AUTHORS_BOOKS``). The keys are read
     as a set, so one set of authors is one feed and one cache entry
     whatever order they were named in."""

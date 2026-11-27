@@ -3308,13 +3308,13 @@ class TestAuthorsBooks:
             resp = client.get(path)
         return resp, mock_search
 
-    def test_asks_for_the_authors_books_the_most_read_of_late_first(self):
+    def test_asks_for_the_authors_books_the_most_read_first(self):
         resp, mock_search = self._get("/authors/books?author=OL2A,OL1A&language=en,fr&limit=13")
         assert resp.status_code == 200
         assert "application/opds+json" in resp.headers["content-type"]
         kwargs = mock_search.call_args.kwargs
         assert kwargs["query"] == "author_key:(OL1A OR OL2A)"
-        assert kwargs["sort"] == "trending"
+        assert kwargs["sort"] == "readinglog,editions"
         assert kwargs["limit"] == 13
         assert kwargs["language"] == "en,fr"
         assert len(resp.json()["publications"]) == 1
@@ -3341,7 +3341,7 @@ class TestAuthorsBooks:
         facets = [{
             "metadata": {"title": "Format"},
             "links": [
-                {"href": f"http://testserver/search?{urlencode({'query': query, 'sort': 'trending', 'media_type': 'audiobook', 'title': 'T'})}"},
+                {"href": f"http://testserver/search?{urlencode({'query': query, 'sort': 'readinglog,editions', 'media_type': 'audiobook', 'title': 'T'})}"},
                 {"href": "http://testserver/search?query=other&sort=trending"},
             ],
         }]
