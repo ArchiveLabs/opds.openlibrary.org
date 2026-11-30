@@ -576,8 +576,80 @@ class TestOpdsWorks:
         allow = re.compile(combined)
         assert allow.match("/works/OL60149W")
         assert allow.match("/works/OL60149W?language=en,fr")
-        assert not allow.match("/works/OL60149W/editions")
+        assert allow.match("/works/OL60149W/editions")
+        assert allow.match("/works/OL60149W/editions?language=en,fr&page=2")
+        assert not allow.match("/works/OL60149W/other")
         assert allow.match("/books/OL1M")
+
+
+class TestOpdsWorkEditions:
+    """``/works/{olid}/editions``: every edition of a work as a feed. The
+    list itself is the library's (tests there); here, the route."""
+
+    PATCH_TARGET = "app.routes.opds.OpenLibraryDataProvider.work_editions"
+
+    @staticmethod
+    def _editions(count):
+        from pyopds2 import Link, Metadata, Publication
+
+        return [
+            Publication(
+                metadata=Metadata(title=f"Edition {i}"),
+                links=[Link(rel="self", href=f"https://openlibrary.org/opds/works/OL60149W?edition=OL{i}M",
+                            type="application/opds-publication+json")],
+            )
+            for i in range(1, count + 1)
+        ]
+
+    def test_returns_a_feed_of_the_editions(self):
+        with patch(self.PATCH_TARGET, return_value=self._editions(3)) as editions:
+            resp = client.get("/works/OL60149W/editions?language=FR,%20en&access=print_disabled")
+        assert resp.status_code == 200
+        assert "application/opds+json" in resp.headers["content-type"]
+        data = resp.json()
+        assert [p["metadata"]["title"] for p in data["publications"]] == ["Edition 1", "Edition 2", "Edition 3"]
+        assert data["metadata"]["numberOfItems"] == 3
+        assert editions.call_args.kwargs == {"work_olid": "OL60149W", "language": "fr,en", "access": "print_disabled", "media_type": None}
+        self_link = next(l for l in data["links"] if l["rel"] == "self")
+        # Spelled under /search while the WAF lacks /works/ (TestWorksViaSearch).
+        assert self_link["href"].endswith("/search?work=OL60149W&editions=all&language=fr,en&access=print_disabled")
+        assert not any(l["rel"] == "next" for l in data["links"])
+
+    def test_pages_the_list_from_one_cache_entry(self):
+        rec = RecordingCacheBackend()
+        fastapi_app.dependency_overrides[get_cache] = lambda: rec
+        with patch(self.PATCH_TARGET, return_value=self._editions(5)):
+            first = client.get("/works/OL60149W/editions?language=de&limit=2").json()
+            second = client.get("/works/OL60149W/editions?language=de&limit=2&page=2").json()
+        assert [p["metadata"]["title"] for p in first["publications"]] == ["Edition 1", "Edition 2"]
+        assert [p["metadata"]["title"] for p in second["publications"]] == ["Edition 3", "Edition 4"]
+        next_link = next(l for l in first["links"] if l["rel"] == "next")
+        assert next_link["href"].endswith("/search?work=OL60149W&editions=all&language=de&limit=2&page=2")
+        assert any(l["rel"] == "previous" for l in second["links"])
+        keys = [k for k, _ in rec.cached_calls if k.startswith("opds:work_editions:")]
+        assert len(keys) == 2 and keys[0] == keys[1]
+
+    def test_an_empty_list_is_an_empty_feed(self):
+        with patch(self.PATCH_TARGET, return_value=[]):
+            resp = client.get("/works/OL60149W/editions?language=it")
+        assert resp.status_code == 200
+        assert resp.json()["metadata"]["numberOfItems"] == 0
+        assert resp.json()["publications"] == []
+
+    def test_a_malformed_work_is_404_and_reaches_nothing(self):
+        with patch(self.PATCH_TARGET) as editions:
+            assert client.get("/works/OL1M/editions").status_code == 404
+        editions.assert_not_called()
+
+    def test_search_with_work_and_editions_all_answers_the_feed(self):
+        with patch(self.PATCH_TARGET, return_value=self._editions(2)) as editions:
+            with patch("app.routes.opds.OPDS_BASE_URL", "https://openlibrary.org/opds"):
+                with patch("pyopds2_openlibrary.OpenLibraryDataProvider.OPDS_BASE_URL", "https://openlibrary.org/opds"):
+                    resp = client.get("/search?work=OL60149W&editions=all&language=sv&media_type=audiobook")
+        assert resp.status_code == 200
+        assert editions.call_args.kwargs == {"work_olid": "OL60149W", "language": "sv", "access": None, "media_type": "audiobook"}
+        self_link = next(l for l in resp.json()["links"] if l["rel"] == "self")
+        assert self_link["href"] == "https://openlibrary.org/opds/search?work=OL60149W&editions=all&language=sv&media_type=audiobook"
 
 
 class TestWorksViaSearch:
@@ -631,7 +703,7 @@ class TestWorksViaSearch:
             "https://openlibrary.org/works/OL1W",
             "https://openlibrary.org/opds/search?work=OL1W",
             "https://elsewhere.org/opds/works/OL1W",
-            "https://openlibrary.org/opds/works/OL1W/editions",
+            "https://openlibrary.org/opds/search?work=OL1W&editions=all",
         ]
 
     def test_feed_publications_link_to_the_work_under_search(self):

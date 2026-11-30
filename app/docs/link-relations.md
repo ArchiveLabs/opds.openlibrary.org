@@ -232,6 +232,27 @@ Romance). It comes after the genre, its `code` is the interest's code
 interest has no such subject. What a client counts a reader's library by,
 in the words of the interests it asks them to pick.
 
+## A work's editions
+
+A work lists only the best edition under each language and access tier as
+its `alternate` links (see [edition](#edition) below). It links all of them
+with this relation.
+
+### editions
+
+`https://openlibrary.org/opds/rel/editions`
+
+On a work, a link of type `application/opds+json` to
+`/works/<olid>/editions`: a feed of every edition of the work in the
+reader's languages that is free, lent or for sale. The link carries the
+same `language` and `media_type` as the work's own `self` link. Each
+publication of the feed is the work leading with one edition: its `self`
+link is `/works/<olid>?edition=<OL…M>`, and its `alternate` links are that
+edition's offers, with the [edition](#edition) hint. The order is free,
+then a loan that can be taken now, then for sale, then a loan that is
+checked out. The feed is paged with `rel="next"` and `rel="previous"`, and
+`metadata.numberOfItems` is the number of editions.
+
 ## Link properties
 
 A link's `properties` object is open for extension (Readium Web Publication

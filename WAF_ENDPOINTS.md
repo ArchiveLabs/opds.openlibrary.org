@@ -17,6 +17,7 @@ matches nothing.
 | Search | GET | `^/search(\?.*)?$` |
 | Single Edition | GET | `^/books/OL[0-9]+M$` |
 | Work (its editions) | GET | `^/works/OL[0-9]+W(\?.*)?$` — until it is live, works are served at `/search?work=OL…W` (see `_works_via_search` in `app/routes/opds.py`) |
+| Work's editions feed | GET | `^/works/OL[0-9]+W/editions(\?.*)?$` — until it is live, served at `/search?work=OL…W&editions=all` |
 | Author Catalog | GET | `^/authors/OL[0-9]+A(\?.*)?$` |
 | A genre's authors | GET | `^/genres/authors(\?.*)?$` |
 | Some authors' books | GET | `^/authors/books(\?.*)?$` |
@@ -29,7 +30,7 @@ matches nothing.
 ## Combined Allow-List
 
 ```
-^/(\?.*|search(\?.*)?|books/OL[0-9]+M|works/OL[0-9]+W(\?.*)?|authors/OL[0-9]+A(\?.*)?|authors/books(\?.*)?|genres/authors(\?.*)?|rel(/[a-z0-9/-]*)?|health|sw\.js|icloud/asset(\?.*)?|icloud/relay-status)?$
+^/(\?.*|search(\?.*)?|books/OL[0-9]+M|works/OL[0-9]+W(/editions)?(\?.*)?|authors/OL[0-9]+A(\?.*)?|authors/books(\?.*)?|genres/authors(\?.*)?|rel(/[a-z0-9/-]*)?|health|sw\.js|icloud/asset(\?.*)?|icloud/relay-status)?$
 ```
 
 ## Notes
@@ -41,6 +42,7 @@ matches nothing.
 - **`mode` and `media_type` are lists too**: `mode=ebooks,open_access`, `media_type=ebook,audiobook` (commas URL-encoded as `%2C` in the links the feed emits), on the same three endpoints
 - **Genre authors query params**: `/genres/authors` takes `genre` (comma-separated codes such as `fantasy,true-crime`), `language`, `limit` and `page`, and each page links the next with `page=`
 - **Some authors' books query params**: `/authors/books` takes `author` (one to ten comma-separated keys such as `OL23919A,OL2162284A`), `language`, `limit`, `page`, `mode`, `media_type`, `access` and `title`, free text (a shelf heading such as `From authors you follow`)
+- **Work's editions feed query params**: `/works/{olid}/editions` takes `language`, `access`, `media_type`, `page` and `limit`, and each page links the next with `page=`
 - **Author query params**: `/authors/{olid}` takes `page`, `limit`, `mode`, `language`, `media_type` and `access`
 - **Author books query params**: `/authors/{olid}/books` takes those and `sort`, and `custom_title`, free text (a shelf heading such as `More by Jane Austen`) that the feed keeps on its own page and facet links
 - **Search query params**: `/search` query parameters contain Solr syntax (`[]`, `*`, `:`, spaces) — the WAF must not block these as injection attempts. A browsing category is `/search?sort=trending&category=fantasy&subcategory=epic`, with the filter parameters after it

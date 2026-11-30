@@ -43,6 +43,7 @@ Interactive docs: `/docs` (Swagger UI) · `/redoc`
 | `GET /authors/{olid}/books` | `page`, `limit`, `mode`, `language`, `media_type`, `access`, `sort`: all their books |
 | `GET /genres/authors` | `genre` (comma-separated reading interest or category codes), `language`, `limit`, `page`: the authors their readers read, for a new reader to follow |
 | `GET /works/{olid}` | `language`, `access`: the work, its editions as `rel=alternate` publications, best offer first |
+| `GET /works/{olid}/editions` | `language`, `access`, `media_type`, `page`, `limit`: every edition of the work a reader can have, as a feed |
 | `GET /books/{olid}` | none: one edition, the document a work's alternate points at when the Archive does not hold it |
 | `GET /rel/{relation}` | none: the HTML page a link relation the feed coins resolves to |
 | `GET /dictionaries/{file}` | none: a redirect to `index.json` or `<code>.sqlite.gz` in the archive.org item of the dictionaries |
@@ -68,6 +69,17 @@ editions without fetching any of them; the document behind the link is the
 truth. A feed lists the one edition Open Library surfaced; `GET /works/{olid}`
 composes the full list, one Open Library call per language and access tier,
 and its `self` echoes `language` because the list depends on it.
+
+A work lists only the best edition under each language and access tier.
+Every work, in a feed or alone, also links `/works/{olid}/editions` with
+`rel` `https://openlibrary.org/opds/rel/editions`: a feed of all the
+editions in the reader's languages that are free, lent or for sale. Each
+publication of that feed is the work leading with one edition, so a client
+opens the work on that printing. The order is free, then a loan that can be
+taken now, then for sale, then a loan that is checked out. The feed costs
+one call to Open Library's `/search/editions.json` and one to
+`/availability/v2`. The whole list is cached once, and the pages come from
+the cache.
 
 ### Link relations
 

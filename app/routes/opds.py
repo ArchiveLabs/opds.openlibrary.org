@@ -173,6 +173,8 @@ def opds_pub_response(data: dict) -> JSONResponse:
 # ---------------------------------------------------------------------------
 
 _WORK_HREF = re.compile(r"^/works/(OL[0-9]+W)(?:\?(.*))?$")
+# A work's editions feed, /works/OL…W/editions, is /search?work=OL…W&editions=all.
+_WORK_EDITIONS_HREF = re.compile(r"^/works/(OL[0-9]+W)/editions(?:\?(.*))?$")
 
 
 def _works_via_search(data):
@@ -187,9 +189,13 @@ def _works_via_search(data):
             href = out.get("href")
             if isinstance(href, str) and href.startswith(base + "/works/"):
                 match = _WORK_HREF.match(href[len(base):])
+                editions = _WORK_EDITIONS_HREF.match(href[len(base):])
                 if match:
                     olid, query = match.groups()
                     out["href"] = f"{base}/search?work={olid}" + (f"&{query}" if query else "")
+                elif editions:
+                    olid, query = editions.groups()
+                    out["href"] = f"{base}/search?work={olid}&editions=all" + (f"&{query}" if query else "")
             return out
         if isinstance(node, list):
             return [rewrite(item) for item in node]
@@ -530,6 +536,7 @@ async def opds_search(
     access: Optional[str] = Query(default=None, description="Access filter: general (default, without print-disabled books), or print_disabled (with them)."),
     work: Optional[str] = Query(default=None, description="TEMPORARY: a work, OL…W, answered as GET /works/{olid} would be, until the WAF admits /works/."),
     edition: Optional[str] = Query(default=None, description="TEMPORARY, with `work`: the edition, OL…M, the work leads with."),
+    editions: Optional[str] = Query(default=None, description="TEMPORARY, with `work`: `all` answers as GET /works/{olid}/editions would, paged by `page` and `limit`."),
     prefer_provider: Optional[str] = Query(default=None, description="A provider's name as Open Library spells it (e.g. 'standard_ebooks'): each work lists that provider's printing first, where it has one, and leads with it. Does not narrow the search; ask for the provider's books in `query` (ebook_provider:…). Omitted, standard_ebooks (none for audiobooks alone); empty, no provider."),
     category: Optional[str] = Query(default=None, description="A browsing category's code, as the front page's navigation names it (properties.code, e.g. 'fantasy'): its books, narrowed by `query` where one is given, titled with its name unless `title` is given. The page's navigation is All and the category's subcategories."),
     subcategory: Optional[str] = Query(default=None, description="With `category`: one of its subcategories' codes (e.g. 'epic'), the books of that subcategory alone."),
@@ -542,6 +549,11 @@ async def opds_search(
         # media_type does only as audiobooks alone (opds_works).
         if not re.fullmatch(r"OL[0-9]+W", work):
             raise WorkNotFound(work)
+        if editions == "all":
+            return await opds_work_editions(
+                request, work, language=language, access=access, media_type=media_type,
+                page=page, limit=limit, cache=cache,
+            )
         return await opds_works(
             request, work, language=language, access=access, edition=edition, media_type=media_type, cache=cache,
         )
@@ -780,6 +792,72 @@ async def opds_works(
 
     data = await cache.cached(key, TTL_BOOK_SECONDS, _fetch)
     return opds_pub_response(data)
+
+
+@router.get("/works/{work_olid}/editions", summary="OPDS 2.0 feed of every edition of a work")
+async def opds_work_editions(
+    request: Request,
+    work_olid: str,
+    language: Optional[str] = Query(default=None, description="Comma-separated ISO 639-1 codes, the preferred one first: only editions in these languages are listed. Omit for all languages."),
+    access: Optional[str] = Query(default=None, description="Access filter: general (default, without print-disabled books), or print_disabled (with them)."),
+    media_type: Optional[str] = Query(default=None, description="Media type filter: 'audiobook' lists the work's recordings alone. Anything else lists every edition."),
+    page: int = Query(default=1, ge=1),
+    limit: int = Query(default=25, ge=1, le=100),
+    cache: CacheBackend = Depends(get_cache),
+):
+    """Every edition of the work a reader can have, the feed a work links
+    as ``rel/editions``: free, then a loan that can be taken now, then for
+    sale, then a loan that is checked out. Each publication is the work
+    leading with that edition, so it opens the work on that printing. The
+    whole list is cached once and paged from the cache."""
+    logger.info("GET /works/%s/editions language=%s access=%s media_type=%s page=%s limit=%s", work_olid, language, access, media_type, page, limit)
+    if not re.fullmatch(r"OL[0-9]+W", work_olid):
+        raise WorkNotFound(work_olid)
+    base = _base_url(request)
+    provider = get_provider(base)
+    language = canonical_language(language)
+    media_type = "audiobook" if lists_recordings(media_type) else None
+    access = "print_disabled" if access == "print_disabled" else None
+
+    key = make_key("work_editions", {
+        "base": base, "work_olid": work_olid, "language": language or "", "access": access or "",
+        **({"media_type": media_type} if media_type else {}),
+    })
+
+    async def _fetch() -> dict:
+        publications = await asyncio.to_thread(
+            _call_upstream, provider.work_editions,
+            work_olid=work_olid, language=language, access=access, media_type=media_type,
+        )
+        return {"publications": [p.model_dump() for p in publications]}
+
+    listed = (await cache.cached(key, TTL_BOOK_SECONDS, _fetch))["publications"]
+    total = len(listed)
+
+    def _href(at_page: int) -> str:
+        params = {
+            **({"language": language} if language else {}),
+            **({"access": access} if access else {}),
+            **({"media_type": media_type} if media_type else {}),
+            **({"limit": str(limit)} if limit != 25 else {}),
+            **({"page": str(at_page)} if at_page > 1 else {}),
+        }
+        query = urlencode(params, safe=",")
+        return f"{base}/works/{work_olid}/editions" + (f"?{query}" if query else "")
+
+    has_next = total > page * limit
+    catalog = Catalog(
+        metadata=Metadata(title="Editions", numberOfItems=total, itemsPerPage=limit, currentPage=page),
+        links=[
+            Link(rel="self", href=_href(page), type=OPDS_MEDIA_TYPE),
+            *([Link(rel="next", href=_href(page + 1), type=OPDS_MEDIA_TYPE)] if has_next else []),
+            *([Link(rel="previous", href=_href(page - 1), type=OPDS_MEDIA_TYPE)] if page > 1 else []),
+            *_common_links(base),
+        ],
+    )
+    data = catalog.model_dump()
+    data["publications"] = listed[(page - 1) * limit : page * limit]
+    return opds_response(data)
 
 
 def _author_books_href(
