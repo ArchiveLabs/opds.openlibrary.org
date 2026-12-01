@@ -1843,6 +1843,18 @@ class TestAuthorPage:
         assert self_link["rel"] == ["self", REL_SORT_POPULAR]
         assert self_link["href"] == "http://testserver/authors/OL31353A/books?mode=ebooks&sort=rating"
 
+    def test_popular_books_carousel_shows_twelve_books_at_most(self):
+        records = [_make_record(title=f"Book {i}") for i in range(20)]
+        resp, mock_search = self._get(
+            "/authors/OL31353A",
+            search=lambda **kw: _make_search_response(records=records, total=20),
+        )
+        [group] = resp.json()["groups"]
+        assert [p["metadata"]["title"] for p in group["publications"]] == [f"Book {i}" for i in range(12)]
+        # It still asks for more rows than it shows: the provider drops works
+        # with nothing to acquire.
+        assert mock_search.call_args.kwargs["limit"] == opds_module.POPULAR_GROUP_LIMIT
+
     def test_the_page_lists_no_books_itself(self):
         resp, mock_search = self._get("/authors/OL31353A")
         body = resp.json()

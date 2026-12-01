@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from typing import Literal, Optional
 import asyncio
 import copy
+import dataclasses
 import json
 import re
 import time
@@ -137,6 +138,10 @@ POPULAR_GROUP_DESCRIPTION = "The best-rated books by this author on Open Library
 # fewer: ten rows gave Stephen King five books. Thirty rows give him
 # eleven, and the page stays near 100 KB.
 POPULAR_GROUP_LIMIT = 30
+# Books the carousel shows at most, of the works the provider kept: a
+# shelf of twelve, as the reader's other shelves are. The rest are on the
+# group's self link.
+POPULAR_GROUP_SHOWN = 12
 
 
 def get_provider(base: str) -> OpenLibraryDataProvider:
@@ -1306,7 +1311,10 @@ async def opds_authors(
         if has_books:
             groups = [Catalog.create(
                 metadata=Metadata(title=POPULAR_GROUP_TITLE, description=POPULAR_GROUP_DESCRIPTION),
-                response=popular_response,
+                response=dataclasses.replace(
+                    popular_response,
+                    records=popular_response.records[:POPULAR_GROUP_SHOWN],
+                ),
                 paginate=False,
                 links=[Link(
                     rel=["self", REL_SORT_POPULAR],
