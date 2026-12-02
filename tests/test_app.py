@@ -1319,6 +1319,23 @@ class TestSearchInterest:
                 assert query["interest"] == ["fantasy"]
                 assert query["query"] == [narrowing]
 
+    @patch("pyopds2_openlibrary._get_http_client")
+    def test_open_library_gets_the_narrowed_query_whole(self, mock_get_client):
+        # A client's Classic shelf: the availability filter the search puts
+        # in place of the query's own keeps the query's brackets, else Open
+        # Library fails on it.
+        response = MagicMock()
+        response.raise_for_status.return_value = None
+        response.json.return_value = {"numFound": 0, "docs": []}
+        mock_get_client.return_value.get.return_value = response
+        narrowing = 'publisher:"Standard Ebooks" ebook_access:public'
+        assert client.get("/search?" + urlencode({"sort": "readinglog,editions", "interest": "fantasy", "query": narrowing})).status_code == 200
+        queries = [c.kwargs["params"]["q"] for c in mock_get_client.return_value.get.call_args_list if "q" in c.kwargs.get("params", {})]
+        assert queries
+        for q in queries:
+            assert 'AND (publisher:"Standard Ebooks")' in q
+            assert q.count("(") == q.count(")")
+
     def test_without_a_query_nothing_narrows_it(self, mock_empty_search):
         from pyopds2_openlibrary import genre_query, reading_interest
         client.get("/search?interest=fantasy")
