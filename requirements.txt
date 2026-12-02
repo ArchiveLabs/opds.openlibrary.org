@@ -2,7 +2,7 @@ fastapi>=0.111.0
 uvicorn[standard]>=0.29.0
 python-dotenv>=1.0.0
 git+https://github.com/ArchiveLabs/pyopds2.git@012aceb76b150ee379c4de03e612a2358333c294
-git+https://github.com/ArchiveLabs/pyopds2_openlibrary.git@bb9cbaa2cf19ecd5c8b4c449c633c3c3865a5414
+git+https://github.com/ArchiveLabs/pyopds2_openlibrary.git@eaa0562d666a307d67aee9dfa7ed16c27a0546c1
 httpx>=0.27.0
 markdown-it-py>=3.0.0
 sentry-sdk[fastapi]>=2.0.0,<3
