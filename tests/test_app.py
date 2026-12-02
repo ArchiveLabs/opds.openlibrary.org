@@ -1349,22 +1349,29 @@ class TestSearchInterest:
 
 class TestSearchCache:
     def _search_calls(self, rec):
-        return [(k, t) for k, t in rec.cached_calls if k.startswith("opds:search:")]
+        return [(k, t) for k, t in rec.cached_calls if k.startswith("opds:search_answer:")]
 
-    def test_a_miss_fetches_and_is_cached_for_two_minutes(self, mock_empty_search):
+    def test_a_miss_fetches_and_the_answer_is_kept_for_six_hours(self, mock_empty_search):
         rec = RecordingCacheBackend()
         fastapi_app.dependency_overrides[get_cache] = lambda: rec
         client.get("/search?query=dune&language=en")
         assert mock_empty_search.called
         [(_, ttl)] = self._search_calls(rec)
-        assert ttl == 120
+        assert ttl == 6 * 60 * 60
+
+    def test_in_the_order_of_trending_the_answer_is_kept_for_ten_minutes(self, mock_empty_search):
+        rec = RecordingCacheBackend()
+        fastapi_app.dependency_overrides[get_cache] = lambda: rec
+        client.get("/search?query=dune&sort=trending")
+        [(_, ttl)] = self._search_calls(rec)
+        assert ttl == 10 * 60
 
     def test_a_hit_skips_the_provider(self, mock_empty_search):
-        fake = {"metadata": {"title": "Cached"}, "links": [], "publications": []}
-        fastapi_app.dependency_overrides[get_cache] = lambda: HitCacheBackend(fake)
+        kept = _kept_answer(_make_search_response(records=[_make_record(title="Kept")], total=1))
+        fastapi_app.dependency_overrides[get_cache] = lambda: HitCacheBackend(kept)
         resp = client.get("/search?query=dune")
         assert resp.status_code == 200
-        assert resp.json()["metadata"]["title"] == "Cached"
+        assert [p["metadata"]["title"] for p in resp.json()["publications"]] == ["Kept"]
         assert not mock_empty_search.called
 
     @pytest.mark.parametrize("other", [
@@ -1385,10 +1392,260 @@ class TestSearchCache:
         rec = ValidatorCacheBackend()
         fastapi_app.dependency_overrides[get_cache] = lambda: rec
         client.get("/search?query=dune")
-        [is_valid] = [v for k, v in rec.validators.items() if k.startswith("opds:search:")]
-        assert not is_valid({"metadata": {"numberOfItems": 12}, "publications": []})
-        assert is_valid({"metadata": {"numberOfItems": 12}, "publications": [{}]})
-        assert is_valid({"metadata": {"numberOfItems": 0}})
+        [is_valid] = [v for k, v in rec.validators.items() if k.startswith("opds:search_answer:")]
+        assert not is_valid({"response": {"total": 12, "records": []}})
+        assert is_valid({"response": {"total": 12, "records": [{}]}})
+        assert is_valid({"response": {"total": 0, "records": []}})
+
+
+def _kept_answer(response, at=1.0, **extra) -> dict:
+    """A search's answer as the cache keeps it (``_kept_search``)."""
+    from pyopds2_openlibrary import search_response_data
+    return {"at": at, "response": search_response_data(response), "extra": extra}
+
+
+def _lent_record(work="OL1W", item="one", status="borrow_available"):
+    """A work whose one edition the Archive lends as *item*."""
+    from pyopds2_openlibrary import OpenLibraryDataRecord
+    return OpenLibraryDataRecord.model_validate({
+        "key": f"/works/{work}", "title": work, "author_name": ["Test Author"], "author_key": ["OL1A"],
+        "ebook_access": "borrowable",
+        "editions": {"numFound": 1, "docs": [{
+            "key": f"/books/{work[:-1]}M", "title": work, "ia": [item], "ebook_access": "borrowable",
+            "availability": {"status": status},
+            "providers": [{"provider_name": "ia", "url": f"https://archive.org/details/{item}",
+                           "format": "web", "access": "borrow"}],
+        }]},
+    })
+
+
+def _loan_states_shown(data: dict) -> list[str]:
+    """The loan state on each card of a feed, in the feed's order."""
+    return [
+        link["properties"]["edition"]["offer"]["availability"]["state"]
+        for publication in data["publications"] for link in publication["links"]
+        if (link.get("properties") or {}).get("edition", {}).get("offer", {}).get("availability")
+    ]
+
+
+class KeepingCacheBackend(NullCacheBackend):
+    """A dict that keeps what it is given, as memcached does without the clock."""
+
+    def __init__(self):
+        self.store: dict[str, dict] = {}
+
+    def get(self, key):
+        return self.store.get(key)
+
+    def set(self, key, value, ttl):
+        self.store[key] = value
+
+    def get_many(self, keys):
+        return {k: self.store[k] for k in keys if k in self.store}
+
+    def set_many(self, values, ttl):
+        self.store.update(values)
+
+    async def cached(self, key, ttl, fetch, is_valid=None):
+        if key not in self.store:
+            self.store[key] = await fetch()
+        return self.store[key]
+
+    async def cached_swr(self, key, fresh_ttl, stale_ttl, fetch, is_valid=None):
+        return await self.cached(key, fresh_ttl, fetch)
+
+    def loans(self) -> dict:
+        return {k.removeprefix("opds:loan:"): v["s"] for k, v in self.store.items() if k.startswith("opds:loan:")}
+
+    def forget_loans(self) -> None:
+        for key in [k for k in self.store if k.startswith("opds:loan:")]:
+            del self.store[key]
+
+
+LOAN_STATES_PATCH_TARGET = "app.loans.loan_states"
+
+
+class TestLoansOfAKeptAnswer:
+    """A feed is rendered from the kept answer with the loan states of now."""
+
+    @pytest.fixture
+    def keeping(self):
+        cache = KeepingCacheBackend()
+        fastapi_app.dependency_overrides[get_cache] = lambda: cache
+        return cache
+
+    def _search_once(self, *records):
+        return patch(SEARCH_PATCH_TARGET, return_value=_make_search_response(records=list(records), total=len(records)))
+
+    def test_a_search_just_made_says_the_states_itself(self, keeping):
+        with self._search_once(_lent_record(item="one", status="borrow_unavailable")), \
+             patch(LOAN_STATES_PATCH_TARGET) as asked:
+            data = client.get("/search?query=dune").json()
+        assert _loan_states_shown(data) == ["unavailable"]
+        assert not asked.called
+        assert keeping.loans() == {"one": "borrow_unavailable"}
+
+    def test_a_kept_answer_is_served_with_the_states_of_now(self, keeping):
+        with self._search_once(_lent_record(item="one", status="borrow_available")) as search:
+            client.get("/search?query=dune")
+            keeping.forget_loans()  # ninety seconds on
+            with patch(LOAN_STATES_PATCH_TARGET, return_value={"one": "borrow_unavailable"}) as asked:
+                data = client.get("/search?query=dune").json()
+        assert search.call_count == 1
+        assert asked.call_args.args == (["one"],)
+        assert _loan_states_shown(data) == ["unavailable"]
+
+    def test_a_state_no_older_than_its_lifetime_is_not_asked_again(self, keeping):
+        with self._search_once(_lent_record(item="one")), patch(LOAN_STATES_PATCH_TARGET) as asked:
+            client.get("/search?query=dune")
+            data = client.get("/search?query=dune").json()
+        assert not asked.called
+        assert _loan_states_shown(data) == ["available"]
+
+    def test_one_item_on_two_feeds_is_asked_for_once(self, keeping):
+        with self._search_once(_lent_record(item="one")):
+            client.get("/search?query=dune")
+            client.get("/search?query=arrakis")
+            keeping.forget_loans()
+            with patch(LOAN_STATES_PATCH_TARGET, return_value={"one": "borrow_available"}) as asked:
+                client.get("/search?query=dune")
+                client.get("/search?query=arrakis")
+        assert asked.call_count == 1
+
+    def test_an_item_open_library_does_not_answer_is_not_asked_again(self, keeping):
+        with self._search_once(_lent_record(item="one")):
+            client.get("/search?query=dune")
+            keeping.forget_loans()
+            with patch(LOAN_STATES_PATCH_TARGET, return_value={}) as asked:
+                data = client.get("/search?query=dune").json()
+                client.get("/search?query=dune")
+        assert asked.call_count == 1
+        assert _loan_states_shown(data) == []  # no known state: the loan is listed, not said to be out
+        assert keeping.loans() == {"one": None}
+
+    def test_a_failed_call_serves_the_feed_with_no_known_state(self, keeping):
+        with self._search_once(_lent_record(item="one")):
+            client.get("/search?query=dune")
+            keeping.forget_loans()
+            with patch(LOAN_STATES_PATCH_TARGET, side_effect=RuntimeError("down")):
+                resp = client.get("/search?query=dune")
+        assert resp.status_code == 200
+        assert _loan_states_shown(resp.json()) == []
+
+    def test_under_a_mode_a_book_that_went_out_moves_behind_the_ones_to_have(self, keeping):
+        response = _make_search_response(records=[_lent_record("OL1W", "one"), _lent_record("OL2W", "two")], total=2)
+        response.available_first = True
+        for position, record in enumerate(response.records):
+            record.request_position = position
+        with patch(SEARCH_PATCH_TARGET, return_value=response):
+            client.get("/search?query=dune&mode=ebooks")
+            keeping.forget_loans()
+            with patch(LOAN_STATES_PATCH_TARGET, return_value={"one": "borrow_unavailable", "two": "borrow_available"}):
+                data = client.get("/search?query=dune&mode=ebooks").json()
+        assert [p["metadata"]["title"] for p in data["publications"]] == ["OL2W", "OL1W"]
+
+    def test_a_feed_is_rendered_once_for_one_answer_and_one_set_of_states(self, keeping):
+        def rendered():
+            return [k for k in keeping.store if k.startswith("opds:search_feed:")]
+
+        with self._search_once(_lent_record(item="one")):
+            first = client.get("/search?query=dune").json()
+            assert len(rendered()) == 1
+            with patch.object(opds_module.Catalog, "create", side_effect=AssertionError("rendered again")):
+                assert client.get("/search?query=dune").json() == first
+            keeping.forget_loans()
+            with patch(LOAN_STATES_PATCH_TARGET, return_value={"one": "borrow_unavailable"}):
+                client.get("/search?query=dune")
+        assert len(rendered()) == 2
+
+    def test_an_answer_fetched_again_is_rendered_again(self, keeping):
+        with self._search_once(_lent_record(item="one")):
+            client.get("/search?query=dune")
+        [answer] = [k for k in keeping.store if k.startswith("opds:search_answer:")]
+        fresh = _make_search_response(records=[_make_record(title="Newer")], total=1)
+        keeping.store[answer] = _kept_answer(fresh, at=keeping.store[answer]["at"] + 1)
+        with patch(LOAN_STATES_PATCH_TARGET, return_value={}):
+            data = client.get("/search?query=dune").json()
+        assert [p["metadata"]["title"] for p in data["publications"]] == ["Newer"]
+
+    def test_an_authors_books_take_the_states_of_now_too(self, keeping):
+        with patch(FETCH_AUTHOR_INFO_PATCH_TARGET, return_value=_author_info("An Author", "A bio")), \
+             self._search_once(_lent_record(item="one")) as search:
+            client.get("/authors/OL1234A/books")
+            keeping.forget_loans()
+            with patch(LOAN_STATES_PATCH_TARGET, return_value={"one": "borrow_unavailable"}) as asked:
+                data = client.get("/authors/OL1234A/books").json()
+        assert search.call_count == 1
+        assert asked.call_count == 1
+        assert _loan_states_shown(data) == ["unavailable"]
+        assert "An Author" in data["metadata"]["title"]  # the author's record is kept with the answer
+
+
+class TestLoanTable:
+    """app/loans.py: what is asked of Open Library, and how seldom."""
+
+    def _run(self, coroutine):
+        import asyncio
+        return asyncio.run(coroutine)
+
+    def test_the_shelves_of_one_launch_ask_in_one_call(self):
+        import asyncio
+        from app import loans
+        cache = KeepingCacheBackend()
+
+        async def launch():
+            return await asyncio.gather(
+                loans.states(cache, ["one", "two"]),
+                loans.states(cache, ["two", "three"]),
+            )
+
+        with patch(LOAN_STATES_PATCH_TARGET, return_value={"one": "borrow_available", "two": "borrow_unavailable"}) as asked:
+            first, second = self._run(launch())
+        assert asked.call_count == 1
+        assert asked.call_args.args == (["one", "two", "three"],)
+        assert first == {"one": "borrow_available", "two": "borrow_unavailable"}
+        assert second == {"two": "borrow_unavailable", "three": None}
+
+    def test_what_arrives_during_a_call_waits_for_the_next_one(self):
+        import asyncio, threading
+        from app import loans
+        cache = KeepingCacheBackend()
+        release = threading.Event()
+        calls: list[list[str]] = []
+
+        def slow(items):
+            calls.append(list(items))
+            if len(calls) == 1:
+                release.wait(2)
+            return {item: "borrow_available" for item in items}
+
+        async def launch():
+            first = asyncio.create_task(loans.states(cache, ["one"]))
+            await asyncio.sleep(loans.POOL_SECONDS * 3)   # the first call is out
+            later = [asyncio.create_task(loans.states(cache, [item])) for item in ("two", "three")]
+            await asyncio.sleep(loans.POOL_SECONDS * 3)
+            release.set()
+            return await asyncio.gather(first, *later)
+
+        with patch(LOAN_STATES_PATCH_TARGET, side_effect=slow):
+            self._run(launch())
+        assert calls == [["one"], ["two", "three"]]
+
+    def test_an_item_that_is_no_archive_identifier_is_not_asked(self):
+        from app import loans
+        cache = KeepingCacheBackend()
+        with patch(LOAN_STATES_PATCH_TARGET) as asked:
+            assert self._run(loans.states(cache, ["has space"])) == {"has space": None}
+        assert not asked.called
+
+    def test_a_state_is_kept_for_ninety_seconds(self):
+        from app import cache as cache_module
+        assert cache_module.TTL_LOAN_SECONDS == 90
+
+    def test_the_fingerprint_is_of_the_states_not_their_order(self):
+        from app import loans
+        assert loans.fingerprint({"a": "x", "b": None}) == loans.fingerprint({"b": None, "a": "x"})
+        assert loans.fingerprint({"a": "x"}) != loans.fingerprint({"a": "y"})
 
 
 class TestHomeCacheDevMode:
@@ -2020,7 +2277,7 @@ class TestAuthorPage:
         self._get("/authors/OL31353A")
         self._get("/authors/OL31353A/books")
         self._get("/authors/OL31353A/books?sort=title")
-        catalog_keys = [k for k in keys if k.startswith("opds:author_catalog:")]
+        catalog_keys = [k for k in keys if k.startswith("opds:author_books_answer:")]
         assert len(set(catalog_keys)) == 2
         assert sum(k.startswith("opds:author_page:") for k in keys) == 1
         assert any(k.startswith("opds:author_info_swr:") for k in keys)
@@ -3425,7 +3682,7 @@ class TestAuthorsBooks:
         fastapi_app.dependency_overrides[get_cache] = lambda: rec
         first, _ = self._get("/authors/books?author=OL10A,OL9A")
         second, _ = self._get("/authors/books?author=OL9A,OL10A,OL9A")
-        [(a, _), (b, _)] = [(k, t) for k, t in rec.cached_calls if k.startswith("opds:search:")]
+        [(a, _), (b, _)] = [(k, t) for k, t in rec.cached_calls if k.startswith("opds:search_answer:")]
         assert a == b
         selfs = [[l["href"] for l in r.json()["links"] if l["rel"] == "self"][0] for r in (first, second)]
         assert selfs[0] == selfs[1]

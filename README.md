@@ -10,6 +10,7 @@ A stand-alone, dockerized [FastAPI](https://fastapi.tiangolo.com/) service that 
 app/
   main.py              # FastAPI app + exception handlers
   author_descriptions.py  # Lookup of an author's one-line Wikidata description
+  loans.py             # The loan state of each Archive item, read when a feed is served
   logger.py            # Central logging factory (stdout only)
   config/
     __init__.py        # Media types, env vars, featured subjects
@@ -80,6 +81,34 @@ taken now, then for sale, then a loan that is checked out. The feed costs
 one call to Open Library's `/search/editions.json` and one to
 `/availability/v2`. The whole list is cached once, and the pages come from
 the cache.
+
+### Loan states
+
+A search's feed and the feed of an author's books (`/search`,
+`/authors/books`, `/authors/{olid}/books`) are rendered at each request from
+two things kept apart:
+
+- **The answer**: the books Open Library's search found, in their order.
+  It is kept for six hours (ten minutes in the order of trending, a day for
+  an author's books), and served a day more while it is fetched again.
+- **The loan state of each Archive item** on it (`app/loans.py`), kept for
+  ninety seconds.
+
+So whether a copy is out on loan is at most ninety seconds old on these
+feeds, however old the answer is, and a work leads with the copy that can be
+taken now. A feed rendered once is kept under its answer and its loans'
+states, and rendered again only when one of them has changed.
+
+Open Library's availability service is asked only for the items no feed has
+asked for in the last ninety seconds: one item once, however many feeds and
+readers list it; one call at a time for each worker, the shelves of a launch
+pooled into it; nothing at all for a search that was just made, which reads
+the states itself. An item the service does not answer is remembered as
+unanswered for as long, and its loan is listed with no state.
+
+The front page, a work's page (`/works/{olid}`) and an author's page
+(`/authors/{olid}`) still carry the loan states their own cache entry was
+made with.
 
 ### Link relations
 

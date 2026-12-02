@@ -47,11 +47,27 @@ TTL_LANG_COUNTS_SECONDS     = 7 * 24 * 60 * 60
 TTL_AUTHOR_INFO_STALE_SECONDS = 21 * 24 * 60 * 60
 TTL_LANG_COUNTS_STALE_SECONDS = 21 * 24 * 60 * 60
 
-# A search's results: two minutes fresh is long enough for the reader's own
-# repeats (Back to the results, page 2, the same term typed again) to be one
-# Solr query, and short enough that a borrow elsewhere shows up soon.
-TTL_SEARCH_SECONDS          = 2 * 60
-TTL_SEARCH_STALE_SECONDS    = 30 * 60
+# A search's answer (the books, in their order) is kept for six hours and
+# served a day more while it is fetched again: what Open Library answers moves
+# slowly, and a search is 4 to 6 seconds of Solr. Whether a copy is out on
+# loan does not ride in it: that is the loan table's (app/loans.py), read at
+# every serve. Before, the answer was fresh for two minutes because the loan
+# states were in it, and a reader on a quiet service waited for Solr at each
+# launch.
+TTL_SEARCH_ANSWER_SECONDS       = 6 * 60 * 60
+TTL_SEARCH_ANSWER_STALE_SECONDS = 24 * 60 * 60
+# In the order of trending the answer itself moves: an hourly sum, as on the
+# front page, so ten minutes as there.
+TTL_SEARCH_TRENDING_SECONDS     = 10 * 60
+# A feed as rendered for one answer and one set of loan states. An hour: a
+# set of states that came once comes again only while the same copies are
+# out, and the entry is found by what it was rendered from, so it cannot be
+# out of date.
+TTL_SEARCH_FEED_SECONDS         = 60 * 60
+# The loan state of one Archive item. Ninety seconds: a borrow elsewhere
+# shows up at the next serve after that, and until then every feed that
+# lists the item reads it here and asks nobody.
+TTL_LOAN_SECONDS                = 90
 
 # Stale-while-revalidate window: after fresh_ttl elapses, served value is
 # returned immediately and a background refresh kicks off. stale_ttl caps how
@@ -95,6 +111,10 @@ class CacheBackend(Protocol):
 
     def set(self, key: str, value: dict, ttl: int) -> None: ...
 
+    def get_many(self, keys: list[str]) -> dict[str, dict]: ...
+
+    def set_many(self, values: dict[str, dict], ttl: int) -> None: ...
+
     async def cached(
         self,
         key: str,
@@ -135,6 +155,12 @@ class NullCacheBackend:
         return None
 
     def set(self, key: str, value: dict, ttl: int) -> None:
+        return
+
+    def get_many(self, keys: list[str]) -> dict[str, dict]:
+        return {}
+
+    def set_many(self, values: dict[str, dict], ttl: int) -> None:
         return
 
     async def cached(
@@ -297,6 +323,35 @@ class MemcachedBackend:
             client.set(key, self._serialize(value), expire=_jitter(ttl))
         except Exception as exc:
             logger.warning("cache set error key=%s: %s", key, exc)
+            self._invalidate_client(exc)
+
+    def get_many(self, keys: list[str]) -> dict[str, dict]:
+        """The entries of *keys* that are there, in one round trip."""
+        client = self._get_client()
+        if client is None or not keys:
+            return {}
+        try:
+            found = client.get_many(keys) or {}
+        except Exception as exc:
+            logger.warning("cache get_many error (%d keys): %s", len(keys), exc)
+            self._invalidate_client(exc)
+            return {}
+        out: dict[str, dict] = {}
+        for key, raw in found.items():
+            value = self._deserialize(raw)
+            if value is not None:
+                out[key.decode() if isinstance(key, bytes) else key] = value
+        return out
+
+    def set_many(self, values: dict[str, dict], ttl: int) -> None:
+        """Stores every entry of *values* for *ttl*, in one round trip."""
+        client = self._get_client()
+        if client is None or not values:
+            return
+        try:
+            client.set_many({k: self._serialize(v) for k, v in values.items()}, expire=_jitter(ttl))
+        except Exception as exc:
+            logger.warning("cache set_many error (%d keys): %s", len(values), exc)
             self._invalidate_client(exc)
 
     def _delete(self, key: str) -> None:

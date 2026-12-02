@@ -34,6 +34,11 @@ from pyopds2_openlibrary import (
     interleave_genre_authors,
     reading_interest,
     READING_INTERESTS,
+    apply_loan_states,
+    loan_items,
+    loan_states_of,
+    search_response_data,
+    search_response_of,
 )
 
 import pyopds2_openlibrary as _ol_module
@@ -68,8 +73,10 @@ from app.cache import (
     TTL_LANG_COUNTS_SECONDS,
     TTL_LANG_COUNTS_STALE_SECONDS,
     TTL_LANG_OPTIONS_SECONDS,
-    TTL_SEARCH_SECONDS,
-    TTL_SEARCH_STALE_SECONDS,
+    TTL_SEARCH_ANSWER_SECONDS,
+    TTL_SEARCH_ANSWER_STALE_SECONDS,
+    TTL_SEARCH_FEED_SECONDS,
+    TTL_SEARCH_TRENDING_SECONDS,
     get_cache,
     make_key,
 )
@@ -86,6 +93,7 @@ import sentry_sdk
 
 from app.author_descriptions import author_description, author_item
 from app.exceptions import AuthorNotFound, EditionNotFound, UpstreamBusy, UpstreamError, WorkNotFound
+from app import loans
 from app.logger import get_logger
 
 logger = get_logger(__name__)
@@ -626,6 +634,49 @@ def _narrowed(query: str, narrowing: Optional[str]) -> str:
     return f"({query}) AND ({narrowing})" if narrowing else query
 
 
+def _answer_is_valid(kept: dict) -> bool:
+    """A search that says it has results and lists none is an upstream
+    hiccup, not an answer: the same guard as the home page's, so it is never
+    pinned."""
+    response = kept.get("response") or {}
+    return _safe_total(response.get("total")) == 0 or bool(response.get("records"))
+
+
+async def _kept_search(cache: CacheBackend, keep, search):
+    """A search's answer with the loan states of now, and what the two are
+    called together.
+
+    *search* makes the search: it answers the response and whatever else the
+    feed keeps with it, as a dict. *keep* is the cache call that keeps what
+    it is given a fetch for (``cached`` or ``cached_swr`` with the key and
+    the lifetimes). The answer is kept as data (``search_response_data``),
+    not as the feed: the feed is rendered from it at each serve, because the
+    loans on it are read again each time (``app/loans.py``) and a work leads
+    with the copy that can be taken now.
+
+    Answers ``(response, kept_with_it, version)``. Two serves with one
+    version are the same feed, so the caller keeps its rendering under it.
+    """
+    fetched = False
+
+    async def _fetch() -> dict:
+        nonlocal fetched
+        response, extra = await search()
+        fetched = True
+        return {"at": time.time(), "response": search_response_data(response), "extra": extra}
+
+    kept = await keep(_fetch)
+    response = search_response_of(kept["response"])
+    if fetched:
+        # The search was made for this serve: it read the states itself.
+        states = loan_states_of(response.records)
+        loans.remember(cache, states)
+    else:
+        states = await loans.states(cache, loan_items(response.records))
+        apply_loan_states(response, states)
+    return response, kept.get("extra") or {}, f"{kept['at']}:{loans.fingerprint(states)}"
+
+
 async def _search_feed(
     base: str,
     self_href: str,
@@ -653,7 +704,9 @@ async def _search_feed(
     media_type = canonical_media_type(media_type)
     prefer_provider = canonical_provider(default_provider(prefer_provider, media_type))
 
-    key = make_key("search", {
+    # ``search_answer``, not ``search``: the entry is the answer as data now,
+    # and one made before, a rendered feed, must not be read as one.
+    key = make_key("search_answer", {
         "base": base, "self": self_href, "query": query, "limit": limit, "page": page,
         "sort": sort, "mode": mode, "title": title, "language": language,
         "media_type": media_type, "access": access, "prefer_provider": prefer_provider,
@@ -676,15 +729,31 @@ async def _search_feed(
             **({"prefer_provider": prefer_provider} if prefer_provider else {}),
         )
 
-    async def _fetch_page() -> dict:
-        # The language-facet fetch and the main search are independent, so run them
-        # concurrently. The facet call (languages.json) would otherwise be a serial
-        # ~0.7-1.5s tax in front of the search; overlapping them hides it entirely.
-        language_counts, search_response = await asyncio.gather(
-            _cached_language_counts(cache),
-            _fetch_search(),
-        )
+    async def _answer():
+        return await _fetch_search(), {}
 
+    # In the order of trending the answer itself moves by the hour.
+    fresh_ttl = TTL_SEARCH_TRENDING_SECONDS if (sort or "").startswith("trending") else TTL_SEARCH_ANSWER_SECONDS
+
+    # The language-facet fetch and the main search are independent, so run them
+    # concurrently. The facet call (languages.json) would otherwise be a serial
+    # ~0.7-1.5s tax in front of the search; overlapping them hides it entirely.
+    language_counts, (search_response, _, version) = await asyncio.gather(
+        _cached_language_counts(cache),
+        _kept_search(
+            cache,
+            lambda fetch: cache.cached_swr(
+                key, fresh_ttl, TTL_SEARCH_ANSWER_STALE_SECONDS, fetch, is_valid=_answer_is_valid,
+            ),
+            _answer,
+        ),
+    )
+    feed_key = make_key("search_feed", {"answer": key, "version": version})
+    feed = cache.get(feed_key)
+    if feed is not None:
+        return feed
+
+    def _render() -> dict:
         safe_total = _safe_total(getattr(search_response, "total", None))
         if safe_total != getattr(search_response, "total", None):
             logger.warning("search response returned invalid total=%r; defaulting to 0", getattr(search_response, "total", None))
@@ -716,16 +785,9 @@ async def _search_feed(
         )
         return catalog.model_dump()
 
-    # A page that says it has results and lists none is an upstream hiccup,
-    # not an answer: the same guard as the home page's, so it is never pinned.
-    def _search_is_valid(d: dict) -> bool:
-        total = (d.get("metadata") or {}).get("numberOfItems") or 0
-        return total == 0 or bool(d.get("publications"))
-
-    return await cache.cached_swr(
-        key, TTL_SEARCH_SECONDS, TTL_SEARCH_STALE_SECONDS, _fetch_page,
-        is_valid=_search_is_valid,
-    )
+    feed = _render()
+    cache.set(feed_key, feed, TTL_SEARCH_FEED_SECONDS)
+    return feed
 
 
 @router.get("/books/{edition_olid}", summary="OPDS 2.0 single edition")
@@ -1382,13 +1444,14 @@ async def opds_author_books(
     # as on the author's page and in a search.
     prefer_provider = canonical_provider(default_provider(None, media_type))
 
-    catalog_key = make_key("author_catalog", {
+    # ``author_books_answer``: named anew with the entry's shape, as above.
+    catalog_key = make_key("author_books_answer", {
         "base": base, "olid": olid, "page": page, "limit": limit, "mode": mode,
         "language": language, "media_type": media_type, "access": access,
         "sort": sort, "prefer_provider": prefer_provider,
     })
 
-    async def _fetch_catalog() -> dict:
+    async def _answer():
         async with _author_slot():
             info_data, search_response = await asyncio.gather(
                 _cached_author_info(cache, olid),
@@ -1406,10 +1469,22 @@ async def opds_author_books(
                     **({"prefer_provider": prefer_provider} if prefer_provider else {}),
                 ),
             )
-        info = AuthorInfo(**info_data)
-
-        if not search_response.records and info.name is None and info.bio is None:
+        if not search_response.records and info_data.get("name") is None and info_data.get("bio") is None:
             raise AuthorNotFound(olid)
+        return search_response, {"info": info_data}
+
+    # The list is kept a day, as before; the loans on it are read at each
+    # serve (``_kept_search``), where they used to be a day old with it.
+    search_response, kept_with_it, version = await _kept_search(
+        cache,
+        lambda fetch: cache.cached(catalog_key, TTL_AUTHOR_CATALOG_SECONDS, fetch),
+        _answer,
+    )
+    feed_key = make_key("author_books_feed", {"answer": catalog_key, "version": version})
+    data = cache.get(feed_key)
+
+    def _render() -> dict:
+        info = AuthorInfo(**kept_with_it["info"])
 
         filters = dict(mode=mode, language=language, media_type=media_type, access=access)
 
@@ -1453,7 +1528,9 @@ async def opds_author_books(
         )
         return catalog.model_dump()
 
-    data = await cache.cached(catalog_key, TTL_AUTHOR_CATALOG_SECONDS, _fetch_catalog)
+    if data is None:
+        data = _render()
+        cache.set(feed_key, data, TTL_SEARCH_FEED_SECONDS)
     title = (custom_title or "").strip()
     if title:
         data = _with_custom_title(data, f"/authors/{olid}/books", title)
