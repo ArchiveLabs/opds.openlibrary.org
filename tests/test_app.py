@@ -1601,6 +1601,146 @@ class TestLoansOfAKeptAnswer:
         assert "An Author" in data["metadata"]["title"]  # the author's record is kept with the answer
 
 
+class WarmingCacheBackend(KeepingCacheBackend):
+    """Keeps what a warm fetches, as memcached does, and records its keys."""
+
+    def __init__(self):
+        super().__init__()
+        self.refreshed: list[str] = []
+
+    async def refresh_swr(self, key, fresh_ttl, stale_ttl, fetch, is_valid=None):
+        self.refreshed.append(key)
+        self.store[key] = await fetch()
+
+
+class TestNextPageWarm:
+    """When a page of a search is served, the page after it is fetched in the
+    background if the cache does not have it."""
+
+    BASE = "http://testserver"
+
+    @pytest.fixture(autouse=True)
+    def _on(self, monkeypatch):
+        monkeypatch.setattr(opds_module, "NEXT_PAGE_WARM", True)
+        monkeypatch.setattr(opds_module, "_next_page_task", None)
+
+    @pytest.fixture
+    def warming(self):
+        cache = WarmingCacheBackend()
+        fastapi_app.dependency_overrides[get_cache] = lambda: cache
+        return cache
+
+    def _serve(self, href, **search):
+        """*href* served with the search patched with *search*, the warm held back."""
+        with patch.object(opds_module, "_warm_next_page"), patch(SEARCH_PATCH_TARGET, **search):
+            return client.get(href).json()
+
+    def _page_one(self, total=60):
+        response = _make_search_response(records=[_lent_record(item="one")], total=total)
+        return self._serve("/search?query=dune&sort=trending", return_value=response)
+
+    def _warm(self, cache, feed):
+        import asyncio
+
+        async def run():
+            opds_module._warm_next_page(cache, self.BASE, feed)
+            if opds_module._next_page_task is not None:
+                await opds_module._next_page_task
+
+        asyncio.run(run())
+
+    def test_a_served_page_hands_its_feed_to_the_warm(self, warming):
+        with patch.object(opds_module, "_warm_next_page") as warm, \
+             patch(SEARCH_PATCH_TARGET, return_value=_make_search_response(records=[_lent_record()], total=60)):
+            data = client.get("/search?query=dune").json()
+        [(cache, base, feed)] = [c.args for c in warm.call_args_list]
+        assert (cache, base) == (warming, self.BASE)
+        assert opds_module._next_href(feed) == opds_module._next_href(data)
+        assert "page=2" in opds_module._next_href(feed)
+
+    def test_a_cold_next_page_is_fetched_once_and_served_without_a_call(self, warming):
+        feed = self._page_one()
+        page_two = _make_search_response(records=[_lent_record("OL2W", "two", "borrow_unavailable")], total=60)
+        with patch(SEARCH_PATCH_TARGET, return_value=page_two) as search:
+            self._warm(warming, feed)
+        assert search.call_count == 1
+        assert len(warming.refreshed) == 1
+        # Its request finds it under the same key, with the loan states the
+        # search gave: no search, no availability call.
+        with patch(LOAN_STATES_PATCH_TARGET) as asked:
+            data = self._serve(opds_module._next_href(feed), side_effect=AssertionError("searched"))
+        assert not asked.called
+        assert [p["metadata"]["title"] for p in data["publications"]] == ["OL2W"]
+        assert _loan_states_shown(data) == ["unavailable"]
+
+    def test_a_next_page_in_the_cache_is_not_fetched(self, warming):
+        feed = self._page_one()
+        with patch(SEARCH_PATCH_TARGET, return_value=_make_search_response(records=[_lent_record()], total=60)) as search:
+            self._warm(warming, feed)
+            self._warm(warming, feed)
+        assert search.call_count == 1
+        assert len(warming.refreshed) == 1
+
+    def test_a_warm_asked_for_while_one_runs_is_skipped(self, warming):
+        import asyncio
+        feed = self._page_one()
+
+        async def run():
+            release = asyncio.Event()
+
+            async def slow(key, *args, **kwargs):
+                warming.refreshed.append(key)
+                await release.wait()
+
+            warming.refresh_swr = slow
+            opds_module._warm_next_page(warming, self.BASE, feed)
+            first = opds_module._next_page_task
+            await asyncio.sleep(0)
+            opds_module._warm_next_page(warming, self.BASE, feed)
+            assert opds_module._next_page_task is first
+            release.set()
+            await first
+
+        asyncio.run(run())
+        assert len(warming.refreshed) == 1
+
+    def test_the_last_page_starts_no_warm(self, warming):
+        self._warm(warming, self._page_one(total=1))
+        assert opds_module._next_page_task is None
+        assert warming.refreshed == []
+
+    def test_off_where_nothing_is_kept(self, warming, monkeypatch):
+        feed = self._page_one()
+        monkeypatch.setattr(opds_module, "NEXT_PAGE_WARM", False)
+        self._warm(warming, feed)
+        assert warming.refreshed == []
+
+    def test_a_failed_warm_is_only_logged(self, warming):
+        feed = self._page_one()
+
+        async def failing(*args, **kwargs):
+            raise RuntimeError("upstream down")
+
+        warming.refresh_swr = failing
+        self._warm(warming, feed)  # does not raise
+        assert opds_module._next_page_task.exception() is None
+        warming.get = MagicMock(side_effect=RuntimeError("memcached down"))
+        opds_module._next_page_task = None
+        self._warm(warming, feed)  # does not raise
+        assert opds_module._next_page_task is None
+
+    @pytest.mark.parametrize("href", [
+        "http://elsewhere/search?query=dune&page=2",
+        "http://testserver/books?query=dune&page=2",
+        "http://testserver/search?category=fantasy&page=2",
+        "http://testserver/search?work=OL1W&page=2",
+        "http://testserver/search?query=dune&page=x",
+        "http://testserver/search?query=dune&limit=500&page=2",
+    ])
+    def test_a_page_that_is_not_a_plain_search_here_is_not_warmed(self, href):
+        assert opds_module._next_page_job(self.BASE, href) is None
+
+
 class TestLoanTable:
     """app/loans.py: what is asked of Open Library, and how seldom."""
 

@@ -83,6 +83,7 @@ from app.cache import (
     make_key,
 )
 from app.config import (
+    CACHE_ENABLED,
     ENVIRONMENT,
     OL_BASE_URL,
     OL_REQUEST_TIMEOUT,
@@ -537,10 +538,14 @@ def default_provider(prefer_provider: Optional[str], media_type: Optional[str]) 
     return None if lists_recordings(media_type) else DEFAULT_PREFERRED_PROVIDER
 
 
+# What /search searches when no query is given.
+DEFAULT_SEARCH_QUERY = "trending_score_hourly_sum:[1 TO *]"
+
+
 @router.get("/search", summary="OPDS 2.0 search")
 async def opds_search(
     request: Request,
-    query: str = Query(default="trending_score_hourly_sum:[1 TO *]", description="Solr search query"),
+    query: str = Query(default=DEFAULT_SEARCH_QUERY, description="Solr search query"),
     limit: int = Query(default=25, ge=1, le=100),
     page: int = Query(default=1, ge=1),
     sort: Optional[str] = Query(default=None),
@@ -616,6 +621,7 @@ async def opds_search(
         language=language, media_type=media_type, access=access, prefer_provider=prefer_provider,
         address=address, cache=cache,
     )
+    _warm_next_page(cache, base, data)
     if category is not None:
         # Its navigation is All and its subcategories, each keeping the
         # page's order and filter, the one shown marked self. Added after
@@ -644,6 +650,12 @@ def _answer_is_valid(kept: dict) -> bool:
     return _safe_total(response.get("total")) == 0 or bool(response.get("records"))
 
 
+def _kept_entry(response, extra: dict) -> dict:
+    """A search's answer as the cache keeps it: its data, what the feed
+    keeps with it, and when it was fetched."""
+    return {"at": time.time(), "response": search_response_data(response), "extra": extra}
+
+
 async def _kept_search(cache: CacheBackend, keep, search):
     """A search's answer with the loan states of now, and what the two are
     called together.
@@ -665,7 +677,7 @@ async def _kept_search(cache: CacheBackend, keep, search):
         nonlocal fetched
         response, extra = await search()
         fetched = True
-        return {"at": time.time(), "response": search_response_data(response), "extra": extra}
+        return _kept_entry(response, extra)
 
     kept = await keep(_fetch)
     response = search_response_of(kept["response"])
@@ -700,42 +712,13 @@ async def _search_feed(
     ``self_href``, paged and faceted, cached by the whole of what was asked.
     ``address`` is a browsing category's codes or a reading interest's, which its facets keep in
     place of the query and the title."""
-    provider = get_provider(base)
     language = canonical_language(language)
     mode = canonical_mode(mode)
     media_type = canonical_media_type(media_type)
-    prefer_provider = canonical_provider(default_provider(prefer_provider, media_type))
-
-    # ``search_answer``, not ``search``: the entry is the answer as data now,
-    # and one made before, a rendered feed, must not be read as one.
-    key = make_key("search_answer", {
-        "base": base, "self": self_href, "query": query, "limit": limit, "page": page,
-        "sort": sort, "mode": mode, "title": title, "language": language,
-        "media_type": media_type, "access": access, "prefer_provider": prefer_provider,
-    })
-
-    async def _fetch_search():
-        return await asyncio.to_thread(
-            _search,
-            provider,
-            query=query,
-            limit=limit,
-            offset=(page - 1) * limit,
-            sort=sort,
-            facets={"mode": mode},
-            language=language,
-            title=title,
-            require_cover=False,
-            media_type=media_type,
-            access=access,
-            **({"prefer_provider": prefer_provider} if prefer_provider else {}),
-        )
-
-    async def _answer():
-        return await _fetch_search(), {}
-
-    # In the order of trending the answer itself moves by the hour.
-    fresh_ttl = TTL_SEARCH_TRENDING_SECONDS if (sort or "").startswith("trending") else TTL_SEARCH_ANSWER_SECONDS
+    key, fresh_ttl, _answer = _search_answer_job(
+        base, self_href, query=query, limit=limit, page=page, sort=sort, mode=mode, title=title,
+        language=language, media_type=media_type, access=access, prefer_provider=prefer_provider,
+    )
 
     # The language-facet fetch and the main search are independent, so run them
     # concurrently. The facet call (languages.json) would otherwise be a serial
@@ -790,6 +773,148 @@ async def _search_feed(
     feed = _render()
     cache.set(feed_key, feed, TTL_SEARCH_FEED_SECONDS)
     return feed
+
+
+def _search_answer_job(
+    base: str,
+    self_href: str,
+    *,
+    query: str,
+    limit: int,
+    page: int,
+    sort: Optional[str],
+    mode: str,
+    title: Optional[str],
+    language: Optional[str],
+    media_type: Optional[str],
+    access: Optional[str],
+    prefer_provider: Optional[str],
+):
+    """The cache key, the fresh TTL and the search of one search's answer:
+    what ``_search_feed`` serves and what the warm of a next page fetches.
+    ``language``, ``mode`` and ``media_type`` are in their canonical
+    spellings; ``prefer_provider`` is as it was asked."""
+    provider = get_provider(base)
+    prefer_provider = canonical_provider(default_provider(prefer_provider, media_type))
+
+    # ``search_answer``, not ``search``: the entry is the answer as data now,
+    # and one made before, a rendered feed, must not be read as one.
+    key = make_key("search_answer", {
+        "base": base, "self": self_href, "query": query, "limit": limit, "page": page,
+        "sort": sort, "mode": mode, "title": title, "language": language,
+        "media_type": media_type, "access": access, "prefer_provider": prefer_provider,
+    })
+
+    async def _fetch_search():
+        return await asyncio.to_thread(
+            _search,
+            provider,
+            query=query,
+            limit=limit,
+            offset=(page - 1) * limit,
+            sort=sort,
+            facets={"mode": mode},
+            language=language,
+            title=title,
+            require_cover=False,
+            media_type=media_type,
+            access=access,
+            **({"prefer_provider": prefer_provider} if prefer_provider else {}),
+        )
+
+    async def _answer():
+        return await _fetch_search(), {}
+
+    # In the order of trending the answer itself moves by the hour.
+    fresh_ttl = TTL_SEARCH_TRENDING_SECONDS if (sort or "").startswith("trending") else TTL_SEARCH_ANSWER_SECONDS
+    return key, fresh_ttl, _answer
+
+
+# When a page of a search is served, the page after it (its rel="next") is
+# fetched in the background if the cache does not have it, so the reader who
+# scrolls on does not wait for Open Library: a cold page is 3 to 5 s, and in
+# the order of trending an answer is fresh for ten minutes only. A warm costs
+# one search and its edition lookups (about 4 Open Library calls) and no
+# availability call. One warm runs at a time in a worker; one asked for while
+# another runs is skipped. Each warm writes a log line ("next page warm"), so
+# the calls can be counted. Off where nothing is kept, and in the tests.
+NEXT_PAGE_WARM = ENVIRONMENT != "test" and CACHE_ENABLED
+_next_page_task: Optional[asyncio.Task] = None
+
+
+def _next_href(feed: dict) -> Optional[str]:
+    for link in feed.get("links") or []:
+        rel = link.get("rel")
+        if rel == "next" or (isinstance(rel, list) and "next" in rel):
+            return link.get("href")
+    return None
+
+
+def _next_page_job(base: str, href: str):
+    """``_search_answer_job`` for the page *href* names, as ``opds_search``
+    makes it for a request of *href*; None for a page that is not a plain
+    search of this service."""
+    prefix = f"{base}/search?"
+    if not href.startswith(prefix) or "#" in href:
+        return None
+    params = dict(parse_qsl(href[len(prefix):], keep_blank_values=True))
+    if params.keys() & {"work", "category", "interest"}:
+        return None
+    try:
+        limit, page = int(params.get("limit", 25)), int(params.get("page", 1))
+    except ValueError:
+        return None
+    if not (1 <= limit <= 100 and page >= 1):
+        return None
+    return _search_answer_job(
+        base, href,
+        query=params.get("query", DEFAULT_SEARCH_QUERY), limit=limit, page=page,
+        sort=params.get("sort"), mode=canonical_mode(params.get("mode", "everything")),
+        title=params.get("title"), language=canonical_language(params.get("language")),
+        media_type=canonical_media_type(params.get("media_type")), access=params.get("access"),
+        prefer_provider=params.get("prefer_provider"),
+    )
+
+
+def _warm_next_page(cache: CacheBackend, base: str, feed: dict) -> None:
+    """Starts the warm of the page after *feed*, where it is not in the
+    cache and no other warm runs. Never fails the page served."""
+    global _next_page_task
+    if not NEXT_PAGE_WARM:
+        return
+    try:
+        href = _next_href(feed)
+        job = _next_page_job(base, href) if href else None
+        if job is None:
+            return
+        key, fresh_ttl, answer = job
+        # A stale entry is served at once and refreshed by cached_swr.
+        if cache.get(key) is not None:
+            return
+        if _next_page_task is not None and not _next_page_task.done():
+            logger.info("next page warm skipped, one runs: %s", href)
+            return
+        _next_page_task = asyncio.create_task(_fill_next_page(cache, key, fresh_ttl, answer, href))
+    except Exception as exc:
+        logger.warning("next page warm not started: %s", exc)
+
+
+async def _fill_next_page(cache: CacheBackend, key: str, fresh_ttl: int, answer, href: str) -> None:
+    """Fetches the answer of the next page and keeps it as a request would,
+    with the loan states the search gave, so its first serve asks nobody."""
+
+    async def _fetch() -> dict:
+        response, extra = await answer()
+        loans.remember(cache, loan_states_of(response.records))
+        return _kept_entry(response, extra)
+
+    started = time.monotonic()
+    logger.info("next page warm started: %s", href)
+    try:
+        await cache.refresh_swr(key, fresh_ttl, TTL_SEARCH_ANSWER_STALE_SECONDS, _fetch, _answer_is_valid)
+        logger.info("next page warm done in %.1f s: %s", time.monotonic() - started, href)
+    except Exception as exc:
+        logger.warning("next page warm failed after %.1f s: %s: %s", time.monotonic() - started, href, exc)
 
 
 @router.get("/books/{edition_olid}", summary="OPDS 2.0 single edition")
