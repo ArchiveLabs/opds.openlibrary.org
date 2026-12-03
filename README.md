@@ -77,10 +77,10 @@ Every work, in a feed or alone, also links `/works/{olid}/editions` with
 editions in the reader's languages that are free, lent or for sale. Each
 publication of that feed is the work leading with one edition, so a client
 opens the work on that printing. The order is free, then a loan that can be
-taken now, then for sale, then a loan that is checked out. The feed costs
-one call to Open Library's `/search/editions.json` and one to
-`/availability/v2`. The whole list is cached once, and the pages come from
-the cache.
+taken now, then for sale (cheapest first), then a loan that is checked out.
+Open Library's `/search/editions.json` gives each edition's loan state and
+the prices of its sales. The feed costs one call to it for each 100
+editions. The whole list is cached once, and the pages come from the cache.
 
 ### Loan states
 

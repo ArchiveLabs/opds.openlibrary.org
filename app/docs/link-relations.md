@@ -249,8 +249,8 @@ same `language` and `media_type` as the work's own `self` link. Each
 publication of the feed is the work leading with one edition: its `self`
 link is `/works/<olid>?edition=<OL…M>`, and its `alternate` links are that
 edition's offers, with the [edition](#edition) hint. The order is free,
-then a loan that can be taken now, then for sale, then a loan that is
-checked out. The feed is paged with `rel="next"` and `rel="previous"`, and
+then a loan that can be taken now, then for sale (cheapest first), then a
+loan that is checked out. The feed is paged with `rel="next"` and `rel="previous"`, and
 `metadata.numberOfItems` is the number of editions.
 
 ## Link properties
