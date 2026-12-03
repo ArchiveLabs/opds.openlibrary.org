@@ -68,6 +68,14 @@ TTL_SEARCH_FEED_SECONDS         = 60 * 60
 # shows up at the next serve after that, and until then every feed that
 # lists the item reads it here and asks nobody.
 TTL_LOAN_SECONDS                = 90
+# A work's editions feed (/works/{olid}/editions). The loan states in it come
+# from /search/editions.json, not from the loan table, so the list is kept
+# for five minutes only. The order of the best offer needs the full list, so
+# the full list is kept. A miss costs about 4 s (one call for each 100
+# editions): for an hour after the five minutes, a reader gets the old list
+# at once and a refresh starts in the background.
+TTL_WORK_EDITIONS_SECONDS       = 5 * 60
+TTL_WORK_EDITIONS_STALE_SECONDS = 60 * 60
 
 # Stale-while-revalidate window: after fresh_ttl elapses, served value is
 # returned immediately and a background refresh kicks off. stale_ttl caps how

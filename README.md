@@ -81,6 +81,9 @@ taken now, then for sale (cheapest first), then a loan that is checked out.
 Open Library's `/search/editions.json` gives each edition's loan state and
 the prices of its sales. The feed costs one call to it for each 100
 editions. The whole list is cached once, and the pages come from the cache.
+The loan states are in the list, so the list is fresh for five minutes.
+For an hour after that, a reader gets the old list at once while a refresh
+starts in the background.
 
 ### Loan states
 

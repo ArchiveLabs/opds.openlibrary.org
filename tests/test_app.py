@@ -629,6 +629,26 @@ class TestOpdsWorkEditions:
         keys = [k for k, _ in rec.cached_calls if k.startswith("opds:work_editions:")]
         assert len(keys) == 2 and keys[0] == keys[1]
 
+    def test_the_list_is_fresh_for_minutes_and_refreshed_in_the_background(self):
+        # The loan states ride in the list, so it is kept for five minutes,
+        # not the hours of a book, and served stale while it is fetched again.
+        from app.cache import TTL_WORK_EDITIONS_SECONDS, TTL_WORK_EDITIONS_STALE_SECONDS
+
+        calls = {}
+
+        class SwrCache(NullCacheBackend):
+            async def cached_swr(self, key, fresh_ttl, stale_ttl, fetch, is_valid=None):
+                calls[key] = (fresh_ttl, stale_ttl)
+                return await fetch()
+
+        fastapi_app.dependency_overrides[get_cache] = lambda: SwrCache()
+        with patch(self.PATCH_TARGET, return_value=self._editions(1)):
+            assert client.get("/works/OL60149W/editions").status_code == 200
+        assert TTL_WORK_EDITIONS_SECONDS == 5 * 60
+        assert [v for k, v in calls.items() if k.startswith("opds:work_editions:")] == [
+            (TTL_WORK_EDITIONS_SECONDS, TTL_WORK_EDITIONS_STALE_SECONDS),
+        ]
+
     def test_an_empty_list_is_an_empty_feed(self):
         with patch(self.PATCH_TARGET, return_value=[]):
             resp = client.get("/works/OL60149W/editions?language=it")

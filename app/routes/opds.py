@@ -77,6 +77,8 @@ from app.cache import (
     TTL_SEARCH_ANSWER_STALE_SECONDS,
     TTL_SEARCH_FEED_SECONDS,
     TTL_SEARCH_TRENDING_SECONDS,
+    TTL_WORK_EDITIONS_SECONDS,
+    TTL_WORK_EDITIONS_STALE_SECONDS,
     get_cache,
     make_key,
 )
@@ -876,7 +878,8 @@ async def opds_work_editions(
     as ``rel/editions``: free, then a loan that can be taken now, then for
     sale, then a loan that is checked out. Each publication is the work
     leading with that edition, so it opens the work on that printing. The
-    whole list is cached once and paged from the cache."""
+    whole list is cached once and paged from the cache, fresh for a few
+    minutes because the loan states ride in it."""
     logger.info("GET /works/%s/editions language=%s access=%s media_type=%s page=%s limit=%s", work_olid, language, access, media_type, page, limit)
     if not re.fullmatch(r"OL[0-9]+W", work_olid):
         raise WorkNotFound(work_olid)
@@ -898,7 +901,9 @@ async def opds_work_editions(
         )
         return {"publications": [p.model_dump() for p in publications]}
 
-    listed = (await cache.cached(key, TTL_BOOK_SECONDS, _fetch))["publications"]
+    listed = (await cache.cached_swr(
+        key, TTL_WORK_EDITIONS_SECONDS, TTL_WORK_EDITIONS_STALE_SECONDS, _fetch,
+    ))["publications"]
     total = len(listed)
 
     def _href(at_page: int) -> str:
