@@ -2519,7 +2519,7 @@ class TestFetchAuthorBio:
         with patch("pyopds2_openlibrary._get", return_value=mock_resp):
             name, bio = fetch_author_bio("OL1234A")
         assert name == "James McBride"
-        assert bio == "An American author and musician."
+        assert bio == "<p>An American author and musician.</p>"
 
     def test_dict_bio_normalized(self):
         from pyopds2_openlibrary import fetch_author_bio
@@ -2531,7 +2531,7 @@ class TestFetchAuthorBio:
         with patch("pyopds2_openlibrary._get", return_value=mock_resp):
             name, bio = fetch_author_bio("OL19677A")
         assert name == "Anton Chekhov"
-        assert bio == "Russian playwright."
+        assert bio == "<p>Russian playwright.</p>"
 
     def test_no_bio_field_returns_none_bio(self):
         from pyopds2_openlibrary import fetch_author_bio
@@ -2687,11 +2687,11 @@ class TestSmartDescriptionFallback:
 
     def test_edition_description_used_when_present(self):
         record = self._make_record_with_desc(edition_desc="Edition desc.", work_desc="Work desc.", lang=["eng"])
-        assert record.metadata().description == "Edition desc."
+        assert record.metadata().description == "<p>Edition desc.</p>"
 
     def test_work_description_fallback_for_english(self):
         record = self._make_record_with_desc(work_desc="Work desc.", lang=["eng"])
-        assert record.metadata().description == "Work desc."
+        assert record.metadata().description == "<p>Work desc.</p>"
 
     def test_no_fallback_for_non_english(self):
         record = self._make_record_with_desc(work_desc="Work desc.", lang=["fre"])
