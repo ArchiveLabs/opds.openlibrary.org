@@ -59,6 +59,10 @@ TTL_SEARCH_ANSWER_STALE_SECONDS = 24 * 60 * 60
 # In the order of trending the answer itself moves: an hourly sum, as on the
 # front page, so ten minutes as there.
 TTL_SEARCH_TRENDING_SECONDS     = 10 * 60
+# A search of public domain books alone (ebook_access:public, as the readers'
+# Classic shelves ask for them): the list changes slowly, so five hours in
+# every order, trending too.
+TTL_SEARCH_PUBLIC_SECONDS       = 5 * 60 * 60
 # A feed as rendered for one answer and one set of loan states. An hour: a
 # set of states that came once comes again only while the same copies are
 # out, and the entry is found by what it was rendered from, so it cannot be

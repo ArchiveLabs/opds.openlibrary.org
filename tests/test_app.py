@@ -1386,6 +1386,35 @@ class TestSearchCache:
         [(_, ttl)] = self._search_calls(rec)
         assert ttl == 10 * 60
 
+    @pytest.mark.parametrize("sort", ["readinglog,editions", "rating", "trending"])
+    def test_public_domain_books_alone_are_kept_for_five_hours(self, mock_empty_search, sort):
+        # A reader's Classic shelf: Standard Ebooks' books in an interest, in
+        # the mode that asks Open Library for ebook_access:public.
+        rec = RecordingCacheBackend()
+        fastapi_app.dependency_overrides[get_cache] = lambda: rec
+        client.get("/search?" + urlencode({
+            "sort": sort, "interest": "fantasy", "mode": "open_access",
+            "query": 'publisher:"Standard Ebooks" ebook_access:public',
+        }))
+        [(_, ttl)] = self._search_calls(rec)
+        assert ttl == 5 * 60 * 60
+
+    def test_a_query_with_ebook_access_public_in_another_mode_is_not(self, mock_empty_search):
+        # Everything puts its own clause in place of the query's: Open
+        # Library is not asked for public domain books alone.
+        rec = RecordingCacheBackend()
+        fastapi_app.dependency_overrides[get_cache] = lambda: rec
+        client.get("/search?" + urlencode({"sort": "trending", "query": 'publisher:"Standard Ebooks" ebook_access:public'}))
+        [(_, ttl)] = self._search_calls(rec)
+        assert ttl == 10 * 60
+
+    def test_a_list_of_modes_with_open_access_is_not(self, mock_empty_search):
+        rec = RecordingCacheBackend()
+        fastapi_app.dependency_overrides[get_cache] = lambda: rec
+        client.get("/search?query=dune&sort=trending&mode=open_access,ebooks")
+        [(_, ttl)] = self._search_calls(rec)
+        assert ttl == 10 * 60
+
     def test_a_hit_skips_the_provider(self, mock_empty_search):
         kept = _kept_answer(_make_search_response(records=[_make_record(title="Kept")], total=1))
         fastapi_app.dependency_overrides[get_cache] = lambda: HitCacheBackend(kept)

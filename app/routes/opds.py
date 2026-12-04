@@ -76,6 +76,7 @@ from app.cache import (
     TTL_SEARCH_ANSWER_SECONDS,
     TTL_SEARCH_ANSWER_STALE_SECONDS,
     TTL_SEARCH_FEED_SECONDS,
+    TTL_SEARCH_PUBLIC_SECONDS,
     TTL_SEARCH_TRENDING_SECONDS,
     TTL_WORK_EDITIONS_SECONDS,
     TTL_WORK_EDITIONS_STALE_SECONDS,
@@ -825,9 +826,20 @@ def _search_answer_job(
     async def _answer():
         return await _fetch_search(), {}
 
-    # In the order of trending the answer itself moves by the hour.
-    fresh_ttl = TTL_SEARCH_TRENDING_SECONDS if (sort or "").startswith("trending") else TTL_SEARCH_ANSWER_SECONDS
-    return key, fresh_ttl, _answer
+    return key, _search_answer_ttl(mode, sort), _answer
+
+
+def _search_answer_ttl(mode: str, sort: Optional[str]) -> int:
+    """How long a search's answer is fresh. A search in the mode
+    ``open_access`` alone asks Open Library for ``ebook_access:public`` (the
+    mode's clause takes the place of any in the query): public domain books,
+    whose list changes slowly, in any order. Else, in the order of trending,
+    the answer itself moves by the hour."""
+    if mode == "open_access":
+        return TTL_SEARCH_PUBLIC_SECONDS
+    if (sort or "").startswith("trending"):
+        return TTL_SEARCH_TRENDING_SECONDS
+    return TTL_SEARCH_ANSWER_SECONDS
 
 
 # When a page of a search is served, the page after it (its rel="next") is
