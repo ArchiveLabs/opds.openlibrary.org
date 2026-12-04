@@ -37,6 +37,7 @@ from pyopds2_openlibrary import (
     apply_loan_states,
     loan_items,
     loan_states_of,
+    public_domain_only,
     search_response_data,
     search_response_of,
 )
@@ -826,16 +827,15 @@ def _search_answer_job(
     async def _answer():
         return await _fetch_search(), {}
 
-    return key, _search_answer_ttl(mode, sort), _answer
+    return key, _search_answer_ttl(query, mode, sort), _answer
 
 
-def _search_answer_ttl(mode: str, sort: Optional[str]) -> int:
-    """How long a search's answer is fresh. A search in the mode
-    ``open_access`` alone asks Open Library for ``ebook_access:public`` (the
-    mode's clause takes the place of any in the query): public domain books,
-    whose list changes slowly, in any order. Else, in the order of trending,
-    the answer itself moves by the hour."""
-    if mode == "open_access":
+def _search_answer_ttl(query: str, mode: str, sort: Optional[str]) -> int:
+    """How long a search's answer is fresh. A search of public domain books
+    alone (the mode ``open_access``, or ``ebook_access:public`` in the query,
+    which keeps its clause in every mode) changes slowly, in any order.
+    Else, in the order of trending, the answer itself moves by the hour."""
+    if mode == "open_access" or public_domain_only(query):
         return TTL_SEARCH_PUBLIC_SECONDS
     if (sort or "").startswith("trending"):
         return TTL_SEARCH_TRENDING_SECONDS

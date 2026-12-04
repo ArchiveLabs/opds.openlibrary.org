@@ -1355,6 +1355,15 @@ class TestSearchInterest:
         for q in queries:
             assert 'AND (publisher:"Standard Ebooks")' in q
             assert q.count("(") == q.count(")")
+            # Public domain books alone, under Everything too.
+            assert "borrowable" not in q
+
+    def test_a_classic_shelf_offers_no_borrow_and_no_buy(self, mock_empty_search):
+        narrowing = 'publisher:"Standard Ebooks" ebook_access:public'
+        with patch(BUILD_FACETS_PATCH_TARGET, _REAL_BUILD_FACETS):
+            data = client.get("/search?" + urlencode({"sort": "readinglog,editions", "interest": "fantasy", "query": narrowing})).json()
+        [access] = [g for g in data["facets"] if g["metadata"]["title"] == "Access"]
+        assert [link["title"] for link in access["links"]] == ["Everything", "Open Access"]
 
     def test_without_a_query_nothing_narrows_it(self, mock_empty_search):
         from pyopds2_openlibrary import genre_query, reading_interest
@@ -1399,12 +1408,21 @@ class TestSearchCache:
         [(_, ttl)] = self._search_calls(rec)
         assert ttl == 5 * 60 * 60
 
-    def test_a_query_with_ebook_access_public_in_another_mode_is_not(self, mock_empty_search):
-        # Everything puts its own clause in place of the query's: Open
-        # Library is not asked for public domain books alone.
+    def test_a_query_with_ebook_access_public_is_in_any_mode(self, mock_empty_search):
+        # The query keeps its clause under Everything: public domain books
+        # alone, as the reader's Classic shelves ask for them.
         rec = RecordingCacheBackend()
         fastapi_app.dependency_overrides[get_cache] = lambda: rec
-        client.get("/search?" + urlencode({"sort": "trending", "query": 'publisher:"Standard Ebooks" ebook_access:public'}))
+        client.get("/search?" + urlencode({
+            "sort": "trending", "interest": "fantasy", "query": 'publisher:"Standard Ebooks" ebook_access:public',
+        }))
+        [(_, ttl)] = self._search_calls(rec)
+        assert ttl == 5 * 60 * 60
+
+    def test_a_query_with_another_ebook_access_clause_is_not(self, mock_empty_search):
+        rec = RecordingCacheBackend()
+        fastapi_app.dependency_overrides[get_cache] = lambda: rec
+        client.get("/search?" + urlencode({"sort": "trending", "query": "cats ebook_access:[borrowable TO *]"}))
         [(_, ttl)] = self._search_calls(rec)
         assert ttl == 10 * 60
 
@@ -2912,7 +2930,8 @@ class TestAccessFilter:
 
     def test_public_excluded_from_borrow_mode_when_query_has_ebook_access(self):
         """Standard Ebooks scenario: query bakes in ebook_access:public, user
-        selects Available to Borrow. Mode must win — zero results expected."""
+        selects Available to Borrow. No public domain book is lent: the query
+        keeps its clause beside the mode's, and no result is expected."""
         from pyopds2_openlibrary import OpenLibraryDataProvider
         public = self._make_public_record()
         captured: dict = {}
@@ -2929,9 +2948,8 @@ class TestAccessFilter:
                 require_cover=False, access=None,
                 facets={"mode": "ebooks"},
             )
-        # Solr query must have been rewritten so ebook_access:public was
-        # replaced with the borrow range — otherwise mode is silently ignored.
-        assert "ebook_access:public" not in captured["q"]
+        # Both clauses: Solr finds no book that is both.
+        assert "ebook_access:public" in captured["q"]
         assert "ebook_access:(borrowable OR printdisabled)" in captured["q"]
         # Post-filter must strip the public record even if Solr returned it.
         assert resp.records == []
