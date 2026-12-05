@@ -2254,6 +2254,94 @@ class TestHealth:
 # AuthorNotFound exception
 # ---------------------------------------------------------------------------
 
+class TestCacheHeaders:
+    """Each feed has an ETag and the Cache-Control of its route, and a
+    request with the ETag in If-None-Match gets a 304 with no body."""
+
+    def _author(self, path, headers=None):
+        with patch(FETCH_AUTHOR_INFO_PATCH_TARGET, return_value=_author_info("Mary Shelley", "Bio")), \
+             patch(SEARCH_PATCH_TARGET, return_value=_make_search_response(records=[_make_record()], total=1)):
+            return client.get(path, headers=headers or {})
+
+    def _work(self, path):
+        with patch(TestOpdsWorks.WORK_PATCH_TARGET, return_value=TestOpdsWorks._work_publication()):
+            return client.get(path)
+
+    @pytest.mark.parametrize("path,cache_control", [
+        ("/", opds_module.CACHE_HOME),
+        ("/search?query=dune", opds_module.CACHE_SEARCH),
+        ("/authors/books?author=OL1A", opds_module.CACHE_SEARCH),
+        ("/books/OL1M", opds_module.CACHE_WORK),
+    ])
+    def test_each_search_route_names_its_policy(self, mock_single_record, path, cache_control):
+        resp = client.get(path)
+        assert resp.status_code == 200
+        assert resp.headers["cache-control"] == cache_control
+        assert resp.headers["etag"].startswith('W/"')
+
+    @pytest.mark.parametrize("path", ["/authors/OL25342A", "/authors/OL25342A/books"])
+    def test_the_author_routes_name_the_author_policy(self, path):
+        resp = self._author(path)
+        assert resp.status_code == 200
+        assert resp.headers["cache-control"] == opds_module.CACHE_AUTHOR
+
+    @pytest.mark.parametrize("path", ["/works/OL60149W", "/search?work=OL60149W"])
+    def test_a_work_is_never_fresh(self, path):
+        """A loan or a return changes it: the cache asks again each time."""
+        resp = self._work(path)
+        assert resp.status_code == 200
+        assert resp.headers["cache-control"] == "no-cache"
+
+    def test_the_editions_of_a_work_are_never_fresh(self):
+        with patch(TestOpdsWorkEditions.PATCH_TARGET, return_value=TestOpdsWorkEditions._editions(2)):
+            resp = client.get("/works/OL60149W/editions")
+        assert resp.headers["cache-control"] == "no-cache"
+
+    def test_no_policy_lets_a_cache_keep_the_feed_of_a_signed_in_reader(self):
+        """A cache keeps the answer to a request with an Authorization header
+        only for public, private, s-maxage or must-revalidate."""
+        for policy in (opds_module.CACHE_HOME, opds_module.CACHE_SEARCH,
+                       opds_module.CACHE_AUTHOR, opds_module.CACHE_WORK):
+            for word in ("public", "private", "s-maxage", "must-revalidate"):
+                assert word not in policy
+
+    def test_the_etag_answers_304_with_no_body(self, mock_single_record):
+        first = client.get("/search?query=dune")
+        again = client.get("/search?query=dune", headers={"If-None-Match": first.headers["etag"]})
+        assert again.status_code == 304
+        assert again.content == b""
+        assert again.headers["etag"] == first.headers["etag"]
+        assert again.headers["cache-control"] == opds_module.CACHE_SEARCH
+
+    def test_a_strong_or_listed_etag_matches_too(self, mock_single_record):
+        etag = client.get("/books/OL1M").headers["etag"]
+        strong = etag.removeprefix("W/")
+        assert client.get("/books/OL1M", headers={"If-None-Match": strong}).status_code == 304
+        assert client.get("/books/OL1M", headers={"If-None-Match": f'"other", {etag}'}).status_code == 304
+
+    def test_a_gzipped_feed_answers_304_to_its_etag(self):
+        gzip = {"accept-encoding": "gzip"}
+        first = self._author("/authors/OL25342A", gzip)
+        again = self._author("/authors/OL25342A", {**gzip, "If-None-Match": first.headers["etag"]})
+        assert again.status_code == 304
+
+    def test_a_changed_feed_has_a_new_etag_and_its_body(self, mock_single_record):
+        old = client.get("/books/OL1M").headers["etag"]
+        changed = _make_record(title="Another Title")
+        with patch(SEARCH_PATCH_TARGET, return_value=_make_search_response(records=[changed], total=1)):
+            resp = client.get("/books/OL1M", headers={"If-None-Match": old})
+        assert resp.status_code == 200
+        assert resp.headers["etag"] != old
+        assert resp.json()["metadata"]["title"] == "Another Title"
+
+    def test_an_error_has_no_cache_headers(self):
+        with patch(SEARCH_PATCH_TARGET, return_value=_make_search_response(records=[], total=0)):
+            resp = client.get("/books/OL9999999M")
+        assert resp.status_code == 404
+        assert "etag" not in resp.headers
+        assert "cache-control" not in resp.headers
+
+
 class TestCompression:
     """Responses are gzipped for a client that asks, and left alone otherwise."""
 

@@ -5,6 +5,7 @@ from typing import Literal, Optional
 import asyncio
 import copy
 import dataclasses
+import hashlib
 import json
 import re
 import time
@@ -14,7 +15,7 @@ import httpx
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from pyopds2 import Catalog, Link, Metadata, Navigation
 from pyopds2_openlibrary import (
@@ -166,12 +167,58 @@ def get_provider(base: str) -> OpenLibraryDataProvider:
     return OpenLibraryDataProvider()
 
 
-def opds_response(data: dict) -> JSONResponse:
-    return JSONResponse(content=_works_via_search(data), media_type=OPDS_MEDIA_TYPE)
+# The Cache-Control of each feed, for the apps' HTTP caches and nginx. None
+# of them is ``public``, ``private``, ``s-maxage`` or ``must-revalidate``:
+# without these, a cache does not keep the answer to a request with an
+# Authorization header, so the feeds of a signed-in reader are not kept.
+#
+# A book or a work is where a reader borrows and returns, and the reader
+# fetches it again after a loan or a return (invalidateBookCache). So it is
+# never fresh: the cache asks again each time, with the ETag, and gets a
+# 304 if nothing changed. A cached answer thus never shows old availability.
+CACHE_WORK = "no-cache"
+# A search's loan states are read at each serve (app/loans.py): a minute.
+CACHE_SEARCH = "max-age=60, stale-while-revalidate=300"
+# The front page, as long as its memcached entry is fresh.
+CACHE_HOME = "max-age=600, stale-while-revalidate=1800"
+# The author pages and the genres' authors, which move slowly.
+CACHE_AUTHOR = "max-age=3600, stale-while-revalidate=86400"
 
 
-def opds_pub_response(data: dict) -> JSONResponse:
-    return JSONResponse(content=_works_via_search(data), media_type=OPDS_PUB_MEDIA_TYPE)
+def _etag(body: bytes) -> str:
+    """A weak ETag of *body*: weak, because gzip changes the bytes sent."""
+    return f'W/"{hashlib.sha1(body).hexdigest()}"'
+
+
+def _etag_matches(if_none_match: Optional[str], etag: str) -> bool:
+    """Whether an If-None-Match header names *etag*, compared weakly."""
+    if not if_none_match:
+        return False
+    tags = [t.strip() for t in if_none_match.split(",")]
+    if "*" in tags:
+        return True
+    opaque = etag.removeprefix("W/")
+    return any(t.removeprefix("W/") == opaque for t in tags)
+
+
+def _feed_response(request: Request, data: dict, media_type: str, cache_control: str) -> Response:
+    """The feed with its ETag and *cache_control*, or a 304 with no body when
+    the request's If-None-Match names the ETag."""
+    response = JSONResponse(content=_works_via_search(data), media_type=media_type)
+    etag = _etag(response.body)
+    headers = {"ETag": etag, "Cache-Control": cache_control}
+    if _etag_matches(request.headers.get("if-none-match"), etag):
+        return Response(status_code=304, headers=headers)
+    response.headers.update(headers)
+    return response
+
+
+def opds_response(request: Request, data: dict, cache_control: str) -> Response:
+    return _feed_response(request, data, OPDS_MEDIA_TYPE, cache_control)
+
+
+def opds_pub_response(request: Request, data: dict, cache_control: str) -> Response:
+    return _feed_response(request, data, OPDS_PUB_MEDIA_TYPE, cache_control)
 
 
 # ---------------------------------------------------------------------------
@@ -521,7 +568,7 @@ async def opds_home(
     # 30–40 s; serving the stale copy and refreshing in the background keeps
     # language/mode/facet switches snappy after the first hit.
     data = await cache.cached_swr(key, ttl, TTL_HOME_DEFAULT_STALE_SECONDS, fetch, is_valid=is_valid)
-    return opds_response(data)
+    return opds_response(request, data, CACHE_HOME)
 
 
 # The provider whose printing a search's results lead with when the client
@@ -635,7 +682,7 @@ async def opds_search(
         )
         if navigation:
             data = {**data, "navigation": [n.model_dump(exclude_none=True) for n in navigation]}
-    return opds_response(data)
+    return opds_response(request, data, CACHE_SEARCH)
 
 
 def _narrowed(query: str, narrowing: Optional[str]) -> str:
@@ -950,7 +997,7 @@ async def opds_books(
         return resp.records[0].to_edition_publication(provider_name).model_dump()
 
     data = await cache.cached(key, TTL_BOOK_SECONDS, _fetch)
-    return opds_pub_response(data)
+    return opds_pub_response(request, data, CACHE_WORK)
 
 
 @router.get("/works/{work_olid}", summary="OPDS 2.0 work: its editions as alternates")
@@ -997,7 +1044,7 @@ async def opds_works(
         return publication.model_dump()
 
     data = await cache.cached(key, TTL_BOOK_SECONDS, _fetch)
-    return opds_pub_response(data)
+    return opds_pub_response(request, data, CACHE_WORK)
 
 
 @router.get("/works/{work_olid}/editions", summary="OPDS 2.0 feed of every edition of a work")
@@ -1066,7 +1113,7 @@ async def opds_work_editions(
     )
     data = catalog.model_dump()
     data["publications"] = listed[(page - 1) * limit : page * limit]
-    return opds_response(data)
+    return opds_response(request, data, CACHE_WORK)
 
 
 def _author_books_href(
@@ -1339,7 +1386,7 @@ async def opds_genre_authors(
         ],
         publications=[],
     )
-    return opds_response(catalog.model_dump())
+    return opds_response(request, catalog.model_dump(), CACHE_AUTHOR)
 
 
 # At most this many authors a feed of their books: a client draws a few of
@@ -1436,7 +1483,7 @@ async def opds_authors_books(
         title=title or "Books by these authors", language=language, media_type=media_type,
         access=access, prefer_provider=None, cache=cache,
     )
-    return opds_response(_search_links_as_authors_books(data, base, query, keys))
+    return opds_response(request, _search_links_as_authors_books(data, base, query, keys), CACHE_SEARCH)
 
 
 @router.get("/authors/{olid}", summary="OPDS 2.0 author page")
@@ -1557,7 +1604,7 @@ async def opds_authors(
         return _author_feed_data(catalog, info)
 
     data = await cache.cached(page_key, TTL_AUTHOR_CATALOG_SECONDS, _fetch_page)
-    return opds_response(data)
+    return opds_response(request, data, CACHE_AUTHOR)
 
 
 @router.get("/authors/{olid}/books", summary="OPDS 2.0 feed of all an author's books")
@@ -1676,4 +1723,4 @@ async def opds_author_books(
     title = (custom_title or "").strip()
     if title:
         data = _with_custom_title(data, f"/authors/{olid}/books", title)
-    return opds_response(data)
+    return opds_response(request, data, CACHE_AUTHOR)
