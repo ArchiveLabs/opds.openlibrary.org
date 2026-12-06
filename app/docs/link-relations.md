@@ -79,7 +79,7 @@ carries it beside the group's: Trending
 A feed's `groups` are its carousels, each a collection with a `self` link
 to the feed it is the first page of. Besides `self`, a carousel's self link
 may carry a relation saying what the carousel is. The home feed's Trending
-Books carousel and the author page's Popular Books carousel both carry the
+Books carousel and the author page's Popular books carousel both carry the
 registered `http://opds-spec.org/sort/popular`, so a client finds the
 popular carousel of any feed by relation. A carousel that needs a relation
 of its own will be coined under `https://openlibrary.org/opds/rel/` and
@@ -100,7 +100,7 @@ biography no description. The feed's `links` carry `alternate` to the
 author's page on openlibrary.org, and every book's author contributor
 links to the page twice with `rel` `author`: the HTML page as
 `text/html`, this feed as `application/opds+json`. The page has the
-Popular Books carousel, the author's best-rated books, and lists no
+Popular books carousel, the author's best-rated books, and lists no
 books itself: its one `navigation` entry, titled "All <name>'s books"
 and carrying the registered relation `subsection`, leads to
 `/authors/<olid>/books`, the paginated feed of all the author's books

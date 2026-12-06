@@ -138,10 +138,10 @@ AuthorSort = Literal[
     "rating", "readinglog", "want_to_read", "already_read",
     "editions", "trending", "new", "old", "title",
 ]
-# The Popular Books carousel on page 1 of an author page: the author's
+# The Popular books carousel on page 1 of an author page: the author's
 # best-rated books, its self link the same page sorted that way.
 POPULAR_SORT = "rating"
-POPULAR_GROUP_TITLE = "Popular Books"
+POPULAR_GROUP_TITLE = "Popular books"
 POPULAR_GROUP_DESCRIPTION = "The best-rated books by this author on Open Library."
 # Solr rows asked for. Thirty: the carousel is a taste of the author, and its
 # self link is the whole page sorted the same way for anyone who wants more.
@@ -1497,7 +1497,7 @@ async def opds_authors(
     cache: CacheBackend = Depends(get_cache),
 ):
     """The page about an author: name, one-line summary and biography,
-    portrait, the Popular Books carousel, and a navigation entry to the
+    portrait, the Popular books carousel, and a navigation entry to the
     feed of all their books (``/authors/{olid}/books``), which is where the
     list, its facets and its pages live. The filters here narrow the
     carousel and are carried into that entry's link."""

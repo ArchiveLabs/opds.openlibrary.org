@@ -128,7 +128,7 @@ option as `["self", <relation>]`:
 | Accessibility | `https://openlibrary.org/opds/rel/facet/access` |
 | Sort (a shelf or a genre) | `https://openlibrary.org/opds/rel/facet/sort` |
 
-The Trending Books carousel's `self` link, and the Popular Books
+The Trending Books carousel's `self` link, and the Popular books
 carousel's on an author page, also carry the registered
 `http://opds-spec.org/sort/popular`, as does the Sort group's Trending
 option; its Recent option carries `http://opds-spec.org/sort/new`. An author page, `/authors/{olid}`, is
@@ -140,7 +140,7 @@ under the portrait on openlibrary.org, the author's Wikidata description,
 looked up in a table shipped with the app, see
 [Author descriptions](#author-descriptions), never fetched per page; and
 `metadata.description`, the full biography from the Open Library author
-record), the Popular Books carousel, and one `navigation` entry, "All X's
+record), the Popular books carousel, and one `navigation` entry, "All X's
 books", with the registered `subsection` relation, leading to
 `/authors/{olid}/books`: the paginated, faceted, sortable feed of all the
 author's books, whose `up` link leads back to the page. Every book's author

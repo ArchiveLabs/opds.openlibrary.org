@@ -2406,7 +2406,7 @@ class TestAuthorPage:
         from pyopds2_openlibrary import REL_SORT_POPULAR
         resp, _ = self._get("/authors/OL31353A?mode=ebooks")
         [group] = resp.json()["groups"]
-        assert group["metadata"]["title"] == "Popular Books"
+        assert group["metadata"]["title"] == "Popular books"
         assert group["publications"]
         [self_link] = group["links"]
         assert self_link["rel"] == ["self", REL_SORT_POPULAR]
